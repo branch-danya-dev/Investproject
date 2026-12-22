@@ -1,87 +1,107 @@
-import { useState } from 'react';
-import type { FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 
-type Snapshot = Record<string, unknown>;
-function text(value: unknown): string {
-  return typeof value === 'string' || typeof value === 'number' ? String(value) : '—';
-}
-const networkHints: Record<string, string> = {
-  moex_dns_error: 'Docker не смог разрешить имя iss.moex.com.',
-  moex_connect_timeout: 'Истекло время установки соединения с ISS.',
-  moex_connect_error: 'Не удалось установить соединение с ISS.',
-  moex_read_timeout: 'ISS не ответил вовремя.',
-  moex_route_unreachable: 'Сетевой маршрут до ISS недоступен.',
-  moex_connection_refused: 'Соединение с ISS отклонено.',
-  moex_connection_reset: 'Соединение с ISS сброшено.',
-  moex_tls_certificate_error: 'Не прошла проверка TLS-сертификата ISS.',
-  moex_tls_error: 'Ошибка TLS-соединения.',
-  moex_proxy_error: 'Ошибка подключения через прокси.',
-  moex_environment_configuration_error: 'Некорректная конфигурация прокси или сертификатов.',
-  moex_protocol_error: 'Удалённый сервер прервал HTTP-соединение.',
-  moex_read_error: 'Ошибка при чтении ответа ISS.',
-  moex_network_error: 'Не удалось получить ответ от ISS.',
+type Instrument = { secid: string; board: string; isin: string; name: string };
+type Quality = { fresh: boolean; last_success: string | null; result: string; incomplete: boolean; source_time: string | null; source_stale: boolean | null };
+type Event = { kind: string; date: string | null; amount: string | null; currency: string | null };
+type Card = Instrument & Record<string, unknown> & {
+  quality: Record<string, Quality>; schedule: Event[]; sync_pending: boolean; source: string;
 };
-const fields: [string, string][] = [
-  ['isin', 'ISIN'], ['board', 'Режим торгов'], ['nominal', 'Текущий номинал (в валюте номинала)'],
-  ['face_currency', 'Код валюты номинала'], ['settlement_currency', 'Валюта расчётов'],
-  ['nominal_on_settlement', 'Номинал на дату расчётов'], ['lot_size', 'Размер лота'],
-  ['accrued_interest', 'НКД на бумагу'], ['min_price_step', 'Шаг цены'],
+type Registry = Record<string, { count: number; fresh: boolean; result: string; incomplete: boolean }>;
+const fields = [
+  ['nominal', 'Текущий номинал'], ['nominal_on_settlement', 'Номинал на дату расчётов'],
+  ['face_currency', 'Валюта номинала'], ['settlement_currency', 'Валюта расчётов'],
+  ['lot_size', 'Размер лота'], ['accrued_interest', 'НКД'], ['min_price_step', 'Шаг цены'],
   ['coupon_amount', 'Размер купона'], ['coupon_percent', 'Ставка купона, %'],
   ['next_coupon', 'Ближайший купон'], ['maturity_date', 'Погашение'],
-  ['offer_date', 'Дата оферты (справочно)'], ['settlement_date', 'Дата расчётов'],
-  ['last_price_pct', 'Последняя цена, % номинала'],
-  ['exchange_yield_pct', 'Биржевая доходность, %'], ['yield_calculation_date', 'Дата расчёта доходности'],
-  ['market_system_time', 'Время данных биржи'], ['received_at', 'Время получения (UTC)'],
+  ['last_price_pct', 'Последняя цена, % номинала'], ['exchange_yield_pct', 'Биржевая доходность, %'],
 ];
+const kinds: Record<string, string> = { coupon: 'Купон', amortization: 'Амортизация', redemption: 'Погашение', offer: 'Оферта' };
+const show = (v: unknown) => typeof v === 'string' || typeof v === 'number' ? String(v) : '—';
+const path = (i: Instrument) => '/api/market/instruments/' + encodeURIComponent(i.secid) + '/' + encodeURIComponent(i.board);
 
 export function MarketProbe() {
-  const [secid, setSecid] = useState('SU26238RMFS4');
-  const [board, setBoard] = useState('TQOB');
-  const [result, setResult] = useState<Snapshot | null>(null);
+  const [query, setQuery] = useState('SU26238RMFS4');
+  const [results, setResults] = useState<Instrument[]>([]);
+  const [selected, setSelected] = useState<Instrument | null>(null);
+  const [card, setCard] = useState<Card | null>(null);
   const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-  async function load(event: FormEvent) {
-    event.preventDefault();
-    if (loading) return;
-    setLoading(true); setError(''); setResult(null);
+  const [revision, setRevision] = useState(0);
+  const [registry, setRegistry] = useState<Registry | null>(null);
+  useEffect(() => {
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 22000);
+    const timer = window.setTimeout(async () => {
+      try {
+        const status = await fetch('/api/market/registry/status', { signal: controller.signal });
+        if (status.ok && !controller.signal.aborted) setRegistry(await status.json());
+        const r = await fetch('/api/market/instruments?q=' + encodeURIComponent(query), { signal: controller.signal });
+        if (!r.ok) throw new Error();
+        const list: Instrument[] = await r.json();
+        if (!controller.signal.aborted) setResults(list);
+      } catch { if (!controller.signal.aborted) setResults([]); }
+    }, 300);
+    const repeat = window.setInterval(() => setRevision(n => n + 1), 15000);
+    return () => { controller.abort(); window.clearTimeout(timer); window.clearInterval(repeat); };
+  }, [query, revision]);
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    let attempts = 0;
+    async function load() {
+      try {
+        const r = await fetch(path(selected!), { signal: controller.signal, cache: 'no-store' });
+        if (!r.ok) throw new Error();
+        const value: Card = await r.json();
+        if (controller.signal.aborted) return;
+        setCard(value); setError('');
+        if (value.sync_pending && attempts++ < 120) timer = window.setTimeout(load, 2000);
+      } catch { if (!controller.signal.aborted) setError('Не удалось загрузить карточку.'); }
+    }
+    void load();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [selected, revision]);
+  async function refresh() {
+    if (!selected) return;
     try {
-      const r = await fetch('/api/market/bonds/' + encodeURIComponent(secid.trim().toUpperCase()) +
-        '?board=' + encodeURIComponent(board), {cache:'no-store', signal:controller.signal});
-      const data: unknown = await r.json();
-      if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('invalid_response');
-      const body = data as Snapshot;
-      if (!r.ok) {
-        const code = text(body.error);
-        setError((networkHints[code] ?? 'Не удалось получить данные') + ' (' + code + ')');
-        return;
-      }
-      if (body.source !== 'MOEX_ISS_PUBLIC' || body.execution_ready !== false ||
-          body.secid !== secid.trim().toUpperCase() || body.board !== board || typeof body.isin !== 'string')
-        throw new Error('invalid_response');
-      setResult(body);
-    } catch {
-      setError('Нет корректного ответа от API или истекло время ожидания.');
-    } finally { window.clearTimeout(timeout); setLoading(false); }
+      const r = await fetch(path(selected) + '/sync', { method: 'POST' });
+      if (!r.ok) throw new Error();
+      setRevision(n => n + 1);
+    } catch { setError('Не удалось запустить обновление.'); }
+  }
+  async function refreshRegistry() {
+    try {
+      const r = await fetch('/api/market/registry/sync', { method: 'POST' });
+      if (!r.ok) throw new Error();
+      setRevision(n => n + 1);
+    } catch { setError('Не удалось запустить обновление справочника.'); }
   }
   return <section className="panel market-panel">
-    <span className="eyebrow">M3 / MOEX ISS</span>
-    <h2>Проверка облигации</h2>
-    <p>Публичные данные могут запаздывать. Не используются для исполнения заявок.</p>
-    <form className="market-form" onSubmit={load}>
-      <label>SECID / ISIN<input required pattern="[A-Za-z0-9]{1,36}" maxLength={36} value={secid}
-        disabled={loading} onChange={e => {setSecid(e.target.value); setResult(null); setError('');}} /></label>
-      <label>Режим торгов<select value={board} disabled={loading}
-        onChange={e => {setBoard(e.target.value); setResult(null); setError('');}}>
-        <option value="TQOB">TQOB — ОФЗ</option><option value="TQCB">TQCB — корпоративные</option>
-      </select></label>
-      <button disabled={loading}>{loading ? 'Загрузка…' : 'Получить данные'}</button>
-    </form>
+    <span className="eyebrow">M3 / MOEX ISS</span><h2>Справочник облигаций</h2>
+    <p>Публичные данные могут запаздывать. Торговые операции отключены.</p>
+    <div className="panel-heading"><p className="muted">{registry
+      ? Object.entries(registry).map(([board, st]) => board + ': ' + st.count +
+        (st.fresh ? '' : ' · требует обновления')).join(' / ') : 'Проверка справочника…'}</p>
+      <button onClick={refreshRegistry}>Обновить справочник</button></div>
+    <div className="market-form"><label>Поиск по ISIN, SECID или названию
+      <input value={query} onChange={e => setQuery(e.target.value)} maxLength={160} /></label></div>
+    <div className="instrument-results">{results.map(i => <button key={i.secid + ':' + i.board}
+      onClick={() => { setCard(null); setSelected(i); setError(''); }}>
+      {i.name} · {i.secid} · {i.board}</button>)}</div>
+    {!results.length && <p className="muted">Нет результатов. Первичная загрузка справочника может занять несколько минут.</p>}
     {error && <p className="market-error" role="alert">{error}</p>}
-    {result && <div aria-live="polite"><h2>{text(result.name)} · {text(result.secid)}</h2>
-      <dl>{fields.map(([key,label]) => <div key={key}><dt>{label}</dt><dd>{text(result[key])}</dd></div>)}</dl>
-      <p className="muted">«—» — поле не предоставлено. График выплат, стакан БКС и проверка единиц доступны через CLI.</p>
+    {card && <div aria-live="polite"><div className="panel-heading"><h2>{card.name} · {card.board}</h2>
+      <button onClick={refresh}>Обновить данные</button></div>
+      <p className="muted">Источник {card.source} {card.sync_pending ? '· Обновление выполняется' : ''}</p>
+      {Object.entries(card.quality).map(([kind, q]) => <p key={kind} className={q.fresh ? 'muted' : 'market-error'}>
+        {({spec:'Характеристики', quote:'Котировки', schedule:'Расписание'} as Record<string,string>)[kind]} ·
+        {q.fresh ? ' актуально в локальном кэше' : ' данные устарели или ещё не получены'} · {q.last_success ?? 'нет данных'}
+        {q.incomplete ? ' · неполные данные' : ''}{q.result === 'failed' ? ' · ошибка обновления' : ''}
+        {q.source_stale ? ' · время источника устарело' : ''}
+        {q.source_time ? ' · время источника ' + q.source_time : ''}</p>)}
+      <dl>{fields.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{show(card[key])}</dd></div>)}</dl>
+      <h2>Расписание выплат</h2>
+      {!card.schedule.length && <p>Расписание не подтверждено.</p>}
+      {card.schedule.map((e, n) => <p key={n}>{kinds[e.kind] ?? e.kind} · {e.date ?? '—'} · {e.amount ?? '—'} {e.currency ?? ''}</p>)}
     </div>}
   </section>;
 }

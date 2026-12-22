@@ -28,3 +28,5 @@ footer { border-top: 1px solid var(--border); padding-top: 18px; font-size: 12px
 .market-form input, .market-form select { min-width: 0; width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: inherit; font: inherit; }
 .market-error { color: var(--danger); }
 .market-panel dd { overflow-wrap: anywhere; min-width: 0; }
+.instrument-results { display: grid; gap: 5px; max-height: 260px; overflow: auto; margin-bottom: 12px; }
+.instrument-results button { text-align: left; }

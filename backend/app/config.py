@@ -10,6 +10,12 @@ class Settings(BaseSettings):
     version: str = "0.3.0-m3"
     # Optional: honor configured container proxies/CA for public ISS only.
     moex_trust_env: bool = False
+    registry_ttl_seconds: int = 86400
+    spec_ttl_seconds: int = 3600
+    quote_ttl_seconds: int = 300
+    schedule_ttl_seconds: int = 86400
+    market_request_interval: float = 0.35
+    market_auto_sync: bool = True
     db_host: str = "db"
     db_port: int = 5432
     db_name: str = "investment"

@@ -182,6 +182,60 @@ class MoexClient:
         if not table(payload, "engines"):
             raise MarketError("moex_empty_index")
 
+    def registry(self, *, max_pages=200):
+        """Read paginated security identities and authoritative board membership.
+
+        Board securities endpoints currently return whole lists and ignore start.
+        The global securities endpoint supports start/limit but its board filter
+        does not establish membership. Reconcile both responses.
+        """
+        identities = {}
+        for _ in range(max_pages):
+            payload = self._get('/iss/securities.json', {
+                'engine': 'stock', 'market': 'bonds', 'iss.only': 'securities',
+                'start': len(identities), 'limit': 100})
+            rows = table(payload, 'securities')
+            if not rows:
+                break
+            for row in rows:
+                secid = row.get('SECID')
+                if not isinstance(secid, str) or not re.fullmatch(r'[A-Z0-9]{1,36}', secid) or secid in identities:
+                    raise MarketError('invalid_registry_page')
+                identities[secid] = row
+        else:
+            raise MarketError('registry_page_limit')
+        if not identities:
+            raise MarketError('empty_registry')
+        result = {}
+        for board in sorted(BOARDS):
+            payload = self._get(f'/iss/engines/stock/markets/bonds/boards/{board}/securities.json',
+                                {'iss.only': 'securities'})
+            rows = table(payload, 'securities')
+            if not rows:
+                raise MarketError('empty_registry_board')
+            seen = set()
+            entries = []
+            incomplete = False
+            for row in rows:
+                secid, isin = row.get('SECID'), row.get('ISIN')
+                if row.get('BOARDID') != board or not isinstance(secid, str) or secid in seen:
+                    raise MarketError('invalid_registry_board')
+                seen.add(secid)
+                identity = identities.get(secid, {})
+                if (not re.fullmatch(r'[A-Z0-9]{1,36}', secid) or not isinstance(isin, str)
+                        or not re.fullmatch(r'[A-Z]{2}[A-Z0-9]{9}[0-9]', isin)):
+                    incomplete = True
+                    continue
+                if identity.get('ISIN') != isin:
+                    incomplete = True
+                status = row.get('STATUS')
+                active = True if status == 'A' else False if identity.get('IS_TRADED') == 0 else None
+                entries.append({'secid': secid, 'board': board, 'isin': isin,
+                                'name': row.get('SECNAME') or row.get('SHORTNAME') or secid,
+                                'active': active})
+            result[board] = (entries, incomplete)
+        return result
+
     def bond(self, secid: str, board: str) -> dict:
         validate_instrument(secid, board)
         path = f"/iss/engines/stock/markets/bonds/boards/{board}/securities/{secid}.json"
