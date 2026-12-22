@@ -5,7 +5,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 
-from app.integrations.bcs.client import (AUTH, LIMITS, PORTFOLIO, TRADES,
+from app.integrations.bcs.client import (AUTH, LIMITS, PORTFOLIO, TRADES, OPERATIONS,
                                         BcsReadOnly, BrokerError)
 
 
@@ -194,3 +194,89 @@ def test_limits_still_requires_object():
     with BcsReadOnly("seed", transport=httpx.MockTransport(handler)) as b:
         with pytest.raises(BrokerError, match="invalid_response"):
             b.limits()
+
+
+def operation_period():
+    return datetime(2026, 12, 1, tzinfo=timezone.utc), datetime(2026, 12, 2, tzinfo=timezone.utc)
+
+
+def test_operations_read_only_wire_and_decimal():
+    import json
+    pages, pauses = [], []
+    def handler(req):
+        if req.url.path == AUTH:
+            return auth()
+        assert req.url.host == "be.broker.ru"
+        assert req.url.path == OPERATIONS and req.method == "POST"
+        assert req.headers["Authorization"] == "Bearer access-secret"
+        assert req.url.params["size"] == "50"
+        assert json.loads(req.content) == {"startDateTime": "2026-12-01T00:00:00.000Z",
+                                           "endDateTime": "2026-12-02T00:00:00.000Z"}
+        page = int(req.url.params["page"])
+        pages.append(page)
+        if page == 0:
+            return httpx.Response(200, content=b'{"records":[{"id":"op1","type":"PayIn","sum":123.45,"status":"Approved"}],"pageSize":50}')
+        return httpx.Response(200, json={"records": [], "pageSize": 50})
+    with BcsReadOnly("seed", transport=httpx.MockTransport(handler), pause=pauses.append) as b:
+        result = b.operations(*operation_period())
+    assert result.records[0]["sum"] == Decimal("123.45")
+    assert result.pages_checked == 2 and result.reached_empty_page
+    assert pages == [0, 1] and pauses == [0.4]
+
+
+def test_empty_operations_response():
+    def handler(req):
+        return auth() if req.url.path == AUTH else httpx.Response(200, json={"records": [], "pageSize": 0})
+    with BcsReadOnly("seed", transport=httpx.MockTransport(handler)) as b:
+        result = b.operations(*operation_period())
+    assert result.records == [] and result.pages_checked == 1 and result.reached_empty_page
+
+
+def test_operations_repeated_page_detected():
+    def handler(req):
+        return auth() if req.url.path == AUTH else httpx.Response(
+            200, json={"records": [{"id": "op1"}], "pageSize": 50})
+    with BcsReadOnly("seed", transport=httpx.MockTransport(handler), pause=lambda _: None) as b:
+        result = b.operations(*operation_period())
+    assert len(result.records) == 1 and result.end_reason == "repeated_or_overlapping_page"
+    assert not result.reached_empty_page
+
+
+def test_operations_overlapping_ids_detected():
+    def handler(req):
+        if req.url.path == AUTH:
+            return auth()
+        return httpx.Response(200, json={"records": [{"id": "op1", "sum": int(req.url.params["page"])}]})
+    with BcsReadOnly("seed", transport=httpx.MockTransport(handler), pause=lambda _: None) as b:
+        assert b.operations(*operation_period()).end_reason == "repeated_or_overlapping_page"
+
+
+def test_operations_page_limit():
+    def handler(req):
+        if req.url.path == AUTH:
+            return auth()
+        return httpx.Response(200, json={"records": [{"id": req.url.params["page"]}]})
+    with BcsReadOnly("seed", transport=httpx.MockTransport(handler), pause=lambda _: None) as b:
+        result = b.operations(*operation_period(), max_pages=2)
+    assert len(result.records) == 2 and result.end_reason == "page_limit"
+
+
+@pytest.mark.parametrize("body", [{}, {"records": None}, {"records": ["private"]},
+                                  {"records": [{}]}, {"records": [], "pageSize": "secret"},
+                                  {"records": [], "pageSize": -1}])
+def test_operations_invalid_response(body):
+    def handler(req):
+        return auth() if req.url.path == AUTH else httpx.Response(200, json=body)
+    with BcsReadOnly("seed", transport=httpx.MockTransport(handler)) as b:
+        with pytest.raises(BrokerError, match="invalid_operations") as exc:
+            b.operations(*operation_period())
+    assert "secret" not in exc.value.diagnostic and "private" not in exc.value.diagnostic
+
+
+def test_operations_invalid_period_no_requests():
+    with BcsReadOnly("seed", transport=httpx.MockTransport(lambda _: pytest.fail("unexpected request"))) as b:
+        start, end = operation_period()
+        with pytest.raises(BrokerError, match="invalid_period"):
+            b.operations(end, start)
+        with pytest.raises(BrokerError, match="invalid_period"):
+            b.operations(start, end, page_size=101)

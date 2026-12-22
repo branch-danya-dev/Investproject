@@ -34,10 +34,12 @@ def main():
             del token
             broker.verify_authorization()
             print("PASS authorization: access token received; read-only client.")
+            start, end = recent_period(args.days)
             checks = {
                 "limits": broker.limits,
                 "portfolio": broker.portfolio,
-                "trades": lambda: broker.trades(*recent_period(args.days)),
+                "trades": lambda: broker.trades(start, end),
+                "operations": lambda: broker.operations(start, end),
             }
             details = {}
             for stage, check in checks.items():
@@ -48,10 +50,17 @@ def main():
                               "; cash rows =", len(value["moneyLimits"]))
                     elif stage == "portfolio":
                         print("PASS portfolio: rows =", len(value), "; valuation schema not yet verified.")
-                    else:
+                    elif stage == "trades":
                         print("PASS trades:", len(value.records), "of", value.reported_total,
                               "; pagination complete:", value.complete_pages)
                         if not value.complete_pages:
+                            failed = True
+                        value = value.records
+                    else:
+                        label = "PASS" if value.reached_empty_page else "WARN"
+                        print(f"{label} operations: rows = {len(value.records)}; pages = {value.pages_checked}; stop = {value.end_reason}")
+                        print("Operations: financial semantics and completeness require local reconciliation.")
+                        if not value.reached_empty_page:
                             failed = True
                         value = value.records
                     if args.details:
@@ -61,7 +70,6 @@ def main():
                     failed = True
             if args.details:
                 print(json.dumps(details, ensure_ascii=False, indent=2, default=str))
-            print("Non-trading operations: NOT VERIFIED; no request sent.")
             print("Compare values locally with BCS; never share token or raw account data.")
     except BrokerError as exc:
         report("authorization", exc)

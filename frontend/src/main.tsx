@@ -54,7 +54,7 @@ function App() {
       <dl><div><dt>Backend API</dt><dd>{info ? 'На связи' : 'Не подтверждён'}</dd></div><div><dt>База данных</dt><dd>{db}</dd></div><div><dt>Миграции</dt><dd>{schema}</dd></div><div><dt>Торговые операции</dt><dd>Отключены</dd></div></dl>
       <p className="muted">{checked ? `Последняя проверка: ${checked}` : 'Данные состояния ещё не получены.'}</p>
     </section>
-    <section className="next"><span className="eyebrow">ТЕКУЩИЙ ЭТАП / M2</span><h2>Подключение брокера</h2><p>БКС, режим Read-Only. Проверка выполняется в локальном терминале. Токен не вводится в браузере и не сохраняется.</p><p><code>docker compose exec backend python -m app.integrations.bcs.cli</code></p><p>История неторговых операций ещё не проверена.</p></section>
+    <section className="next"><span className="eyebrow">ТЕКУЩИЙ ЭТАП / M2</span><h2>Подключение брокера</h2><p>БКС, режим Read-Only. Проверка выполняется в локальном терминале. Токен не вводится в браузере и не сохраняется.</p><p><code>docker compose exec backend python -m app.integrations.bcs.cli</code></p><p>История неторговых операций: экспериментальная проверка через CLI, требуется сверка с БКС.</p></section>
     <footer><span>{info?.version ?? 'Версия не подтверждена'}</span><span>Локальное приложение</span></footer>
   </main>;
 }

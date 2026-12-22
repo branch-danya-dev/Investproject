@@ -12,6 +12,9 @@ AUTH = "/trade-api-keycloak/realms/tradeapi/protocol/openid-connect/token"
 PORTFOLIO = "/trade-api-bff-portfolio/api/v1/portfolio"
 LIMITS = "/trade-api-bff-limit/api/v1/limits"
 TRADES = "/trade-api-bff-trade-details/api/v1/trades/search"
+# Public BCS docs confirm the read method; full prefix and wire model are
+# corroborated by the third-party brokapi source, pending live verification.
+OPERATIONS = "/trade-api-bff-nontrade-operations/api/v1/operations/search"
 
 
 class BrokerError(Exception):
@@ -27,6 +30,18 @@ class TradeHistory:
     records: list[dict]
     reported_total: int
     complete_pages: bool
+
+
+@dataclass(frozen=True)
+class OperationHistory:
+    records: list[dict]
+    pages_checked: int
+    end_reason: str
+
+    @property
+    def reached_empty_page(self) -> bool:
+        # A pagination observation, not proof of complete account history.
+        return self.end_reason == "empty_page"
 
 
 def _response_meta(response: httpx.Response) -> str:
@@ -170,8 +185,8 @@ class BcsReadOnly:
         self._authorize()
 
     def _read(self, method, path, **kwargs):
-        # Only documented read endpoints are permitted, even for POST search.
-        if (method, path) not in {("GET", PORTFOLIO), ("GET", LIMITS), ("POST", TRADES)}:
+        # Only explicitly allowed read endpoints, including POST searches.
+        if (method, path) not in {("GET", PORTFOLIO), ("GET", LIMITS), ("POST", TRADES), ("POST", OPERATIONS)}:
             raise BrokerError("endpoint_not_allowed")
         refreshed = False
         for attempt in range(3):
@@ -234,6 +249,46 @@ class BcsReadOnly:
             if not rows:
                 break
         return TradeHistory(records, first_total or 0, False)
+
+
+    def operations(self, start: datetime, end: datetime, *, max_pages=10, page_size=50):
+        """Read-only diagnostic; never interpret returned records as settled cash."""
+        if (start.utcoffset() is None or end.utcoffset() is None or start >= end or
+                type(max_pages) is not int or not 1 <= max_pages <= 10 or
+                type(page_size) is not int or not 1 <= page_size <= 100):
+            raise BrokerError("invalid_period")
+
+        def utc(dt):
+            return dt.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+        body = {"startDateTime": utc(start), "endDateTime": utc(end)}
+        records: list[dict] = []
+        previous_pages: list[list[dict]] = []
+        seen_ids: set[str] = set()
+        for page in range(max_pages):
+            if page:
+                self._pause(0.4)
+            data = self._read("POST", OPERATIONS, params={"page": page, "size": page_size}, json=body)
+            rows = data.get("records")
+            reported_size = data.get("pageSize")
+            if (not isinstance(rows, list) or len(rows) > page_size or
+                    not all(isinstance(row, dict) and row for row in rows) or
+                    (reported_size is not None and
+                     (type(reported_size) is not int or not 0 <= reported_size <= 100))):
+                raise BrokerError("invalid_operations",
+                    diagnostic="records=" + _shape(rows) + "; pageSize=" + _shape(reported_size))
+            if not rows:
+                return OperationHistory(records, page + 1, "empty_page")
+            # Do not silently drop duplicate rows or trust an ignored page parameter.
+            ids = [row["id"] for row in rows if isinstance(row.get("id"), str) and row["id"]]
+            if rows in previous_pages or len(set(ids)) != len(ids) or seen_ids.intersection(ids):
+                return OperationHistory(records, page + 1, "repeated_or_overlapping_page")
+            previous_pages.append(rows)
+            seen_ids.update(ids)
+            records.extend(rows)
+            # Even a short page is followed by a bounded check for the empty page.
+            # The broker's pageSize field has not yet been verified on a real account.
+        return OperationHistory(records, max_pages, "page_limit")
 
 
 def recent_period(days: int):
