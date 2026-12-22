@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 import json
+import re
 from time import monotonic, sleep
 
 import httpx
@@ -15,6 +16,8 @@ TRADES = "/trade-api-bff-trade-details/api/v1/trades/search"
 # Public BCS docs confirm the read method; full prefix and wire model are
 # corroborated by the third-party brokapi source, pending live verification.
 OPERATIONS = "/trade-api-bff-nontrade-operations/api/v1/operations/search"
+QUOTES = "/trade-api-market-data-connector/api/v1/quotes"
+ORDER_BOOK = "/trade-api-market-data-connector/api/v1/order-book"
 
 
 class BrokerError(Exception):
@@ -186,7 +189,7 @@ class BcsReadOnly:
 
     def _read(self, method, path, **kwargs):
         # Only explicitly allowed read endpoints, including POST searches.
-        if (method, path) not in {("GET", PORTFOLIO), ("GET", LIMITS), ("POST", TRADES), ("POST", OPERATIONS)}:
+        if (method, path) not in {("GET", PORTFOLIO), ("GET", LIMITS), ("POST", TRADES), ("POST", OPERATIONS), ("POST", QUOTES), ("GET", ORDER_BOOK)}:
             raise BrokerError("endpoint_not_allowed")
         refreshed = False
         for attempt in range(3):
@@ -289,6 +292,49 @@ class BcsReadOnly:
             # Even a short page is followed by a bounded check for the empty page.
             # The broker's pageSize field has not yet been verified on a real account.
         return OperationHistory(records, max_pages, "page_limit")
+
+
+    @staticmethod
+    def _market_identity(ticker, board):
+        if (not isinstance(ticker, str) or not re.fullmatch(r"[A-Z0-9]{1,36}", ticker)
+                or board not in ("TQOB", "TQCB")):
+            raise BrokerError("invalid_market_instrument")
+
+    def market_quote(self, ticker, board):
+        self._market_identity(ticker, board)
+        data = self._read("POST", QUOTES, json={"instruments": [{"ticker": ticker, "classCode": board}]})
+        rows = data.get("records")
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise BrokerError("invalid_quotes")
+        if not rows:
+            return None
+        if len(rows) != 1 or (rows[0].get("ticker"), rows[0].get("classCode")) != (ticker, board):
+            raise BrokerError("quote_identity_mismatch")
+        return {"source": "BCS", "received_at": datetime.now(timezone.utc).isoformat(),
+                "execution_ready": False, "quote": rows[0]}
+
+    def market_book(self, ticker, board, *, depth=5):
+        self._market_identity(ticker, board)
+        if type(depth) is not int or not 1 <= depth <= 20:
+            raise BrokerError("invalid_depth")
+        data = self._read("GET", ORDER_BOOK, params={"ticker": ticker, "classCode": board, "depth": depth})
+        if (data.get("ticker"), data.get("classCode")) != (ticker, board):
+            raise BrokerError("book_identity_mismatch")
+        for side in ("bids", "asks"):
+            levels = data.get(side)
+            if not isinstance(levels, list) or len(levels) > depth:
+                raise BrokerError("invalid_book", diagnostic="side=" + side)
+            for level in levels:
+                if not isinstance(level, dict):
+                    raise BrokerError("invalid_book", diagnostic="side=" + side)
+                price, quantity = level.get("price"), level.get("quantity")
+                if (type(price) not in (int, Decimal) or not Decimal(price).is_finite()
+                        or price <= 0 or type(quantity) is not int or quantity <= 0):
+                    raise BrokerError("invalid_book_level", diagnostic="side=" + side)
+        # A closed session can have an empty book. Do not equate transport
+        # success with a tradable quote or infer price units from field names.
+        return {"source": "BCS", "received_at": datetime.now(timezone.utc).isoformat(),
+                "execution_ready": False, "book": data}
 
 
 def recent_period(days: int):
