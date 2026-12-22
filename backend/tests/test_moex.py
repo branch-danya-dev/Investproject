@@ -168,7 +168,7 @@ def test_api_returns_decimal_string_and_trading_disabled(tmp_path, monkeypatch):
 
 
 def test_api_upstream_failure(tmp_path, monkeypatch):
-    def factory():
+    def factory(**kwargs):
         return MoexClient(transport=httpx.MockTransport(lambda _: httpx.Response(500, text="private")))
     monkeypatch.setattr("app.main.MoexClient", factory)
     with TestClient(create_app(Settings(database_url=f"sqlite:///{tmp_path / 'test.sqlite'}"))) as client:
@@ -249,7 +249,18 @@ def test_moex_default_direct_tls_and_opt_in(monkeypatch):
     with MoexClient(trust_env=True):
         pass
     assert [entry["trust_env"] for entry in options] == [False, True]
-    assert all(entry["verify"] is True and not entry["follow_redirects"] for entry in options)
+    assert all(isinstance(entry["verify"], ssl.SSLContext)
+               and entry["verify"].verify_mode == ssl.CERT_REQUIRED
+               and entry["verify"].check_hostname
+               and not entry["follow_redirects"] for entry in options)
+
+
+def test_moex_rejects_modified_root(monkeypatch, tmp_path):
+    root = tmp_path / "root.pem"
+    root.write_text("-----BEGIN CERTIFICATE-----\nAA==\n-----END CERTIFICATE-----\n", encoding="ascii")
+    monkeypatch.setattr("app.integrations.moex.client.ROOT_CA", root)
+    with pytest.raises(MarketError, match="moex_ca_configuration_error"):
+        MoexClient()
 
 
 def test_bad_proxy_config_is_sanitized(monkeypatch):

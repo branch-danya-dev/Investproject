@@ -3,7 +3,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 import errno
+import hashlib
 import json
+from pathlib import Path
 import re
 import socket
 import ssl
@@ -14,6 +16,23 @@ import httpx
 BASE = "https://iss.moex.com"
 BOARDS = {"TQOB", "TQCB"}
 EVENT_TABLES = ("coupons", "amortizations", "offers")
+ROOT_CA = Path(__file__).with_name("russian-trusted-root-ca.pem")
+ROOT_CA_SHA256 = "d26d2d0231b7c39f92cc738512ba54103519e4405d68b5bd703e9788ca8ecf31"
+
+
+def moex_tls_context(trust_env: bool = False) -> ssl.SSLContext:
+    """Trust the pinned public NCA root only in the MOEX HTTP client."""
+    try:
+        pem = ROOT_CA.read_text(encoding="ascii")
+        der = ssl.PEM_cert_to_DER_cert(pem)
+        if hashlib.sha256(der).hexdigest() != ROOT_CA_SHA256:
+            raise ValueError("unexpected root certificate")
+        context = httpx.create_ssl_context(trust_env=trust_env)
+        # Load only the fingerprinted certificate, even if the PEM has trailing data.
+        context.load_verify_locations(cadata=ssl.DER_cert_to_PEM_cert(der))
+        return context
+    except (OSError, ValueError, UnicodeError):
+        raise MarketError("moex_ca_configuration_error") from None
 
 
 class MarketError(Exception):
@@ -126,7 +145,7 @@ class MoexClient:
     def __init__(self, *, transport=None, pause=sleep, trust_env=False):
         try:
             self._http = httpx.Client(base_url=BASE, timeout=httpx.Timeout(10, connect=5),
-                                      follow_redirects=False, verify=True,
+                                      follow_redirects=False, verify=moex_tls_context(trust_env),
                                       trust_env=trust_env, transport=transport)
         except (ValueError, OSError, ImportError):
             # E.g. malformed proxy configuration or missing custom CA bundle.
