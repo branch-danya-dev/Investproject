@@ -27,10 +27,10 @@ def test_read_only_flow_and_decimal():
         assert req.headers["Authorization"] == "Bearer access-secret"
         assert req.method == "GET"
         if req.url.path == PORTFOLIO:
-            return httpx.Response(200, content=b'{"value":100.01}')
+            return httpx.Response(200, content=b'[{"value":100.01}]')
         return httpx.Response(200, json={"depoLimit": [], "moneyLimits": []})
     with BcsReadOnly("seed-secret", transport=httpx.MockTransport(handler)) as b:
-        assert b.portfolio()["value"] == Decimal("100.01")
+        assert b.portfolio()[0]["value"] == Decimal("100.01")
         assert b.limits()["moneyLimits"] == []
     assert paths == [AUTH, PORTFOLIO, LIMITS]
 
@@ -44,9 +44,9 @@ def test_401_refresh_uses_rotated_token():
             if count == 2:
                 assert parse_qs(req.content.decode())["refresh_token"] == ["rotated-secret"]
             return auth()
-        return httpx.Response(401 if count == 1 else 200, json={"value": 1})
+        return httpx.Response(401 if count == 1 else 200, json=[{"value": 1}])
     with BcsReadOnly("seed", transport=httpx.MockTransport(handler)) as b:
-        assert b.portfolio() == {"value": 1}
+        assert b.portfolio() == [{"value": 1}]
     assert count == 2
 
 
@@ -55,7 +55,7 @@ def test_expiry_refresh():
     calls = []
     def handler(req):
         calls.append(req.url.path)
-        return auth() if req.url.path == AUTH else httpx.Response(200, json={"value": 1})
+        return auth() if req.url.path == AUTH else httpx.Response(200, json=[{"value": 1}])
     with BcsReadOnly("seed", transport=httpx.MockTransport(handler), clock=lambda: now[0]) as b:
         b.portfolio()
         now[0] = 3600
@@ -150,8 +150,10 @@ def test_auth_diagnostics_no_secret(body, expected):
 
 @pytest.mark.parametrize("response,shape", [
     (httpx.Response(200, text="<html>private-secret</html>", headers={"Content-Type":"text/html"}), "shape=non_json"),
-    (httpx.Response(200, json=[{"private-secret": 1}]), "shape=array(items=1)"),
+    (httpx.Response(200, json=[42]), "shape=array(items=1)"),
     (httpx.Response(200, json={}), "shape=object(fields=0)"),
+    (httpx.Response(200, json=[{}]), "shape=array(items=1)"),
+    (httpx.Response(200, json={"private-secret": 1}), "shape=object(fields=1)"),
 ])
 def test_portfolio_diagnostic(response, shape):
     def handler(req):
@@ -176,3 +178,19 @@ def test_numeric_expiry():
     with BcsReadOnly("seed", transport=httpx.MockTransport(lambda _: httpx.Response(
             200, content=b'{"access_token":"secret","expires_in":3600.0,"token_type":"Bearer"}'))) as b:
         b.verify_authorization()
+
+
+@pytest.mark.parametrize("rows", [[], [{"value": 100}, {"value": 200}, {"value": 300}, {"value": 400}]])
+def test_portfolio_array_contract(rows):
+    def handler(req):
+        return auth() if req.url.path == AUTH else httpx.Response(200, json=rows)
+    with BcsReadOnly("seed", transport=httpx.MockTransport(handler)) as b:
+        assert b.portfolio() == rows
+
+
+def test_limits_still_requires_object():
+    def handler(req):
+        return auth() if req.url.path == AUTH else httpx.Response(200, json=[])
+    with BcsReadOnly("seed", transport=httpx.MockTransport(handler)) as b:
+        with pytest.raises(BrokerError, match="invalid_response"):
+            b.limits()

@@ -50,13 +50,25 @@ def _shape(value) -> str:
     return "scalar"
 
 
-def _object(response: httpx.Response) -> dict:
+def _decode(response: httpx.Response):
     try:
         value = json.loads(response.content, parse_float=Decimal, parse_constant=lambda _: None)
     except (ValueError, UnicodeError):
         raise BrokerError("invalid_response", diagnostic=_response_meta(response) + "; shape=non_json") from None
+    return value
+
+
+def _object(response: httpx.Response) -> dict:
+    value = _decode(response)
     if not isinstance(value, dict):
         raise BrokerError("invalid_response", diagnostic=_response_meta(response) + "; shape=" + _shape(value))
+    return value
+
+
+def _portfolio_rows(response: httpx.Response) -> list[dict]:
+    value = _decode(response)
+    if not isinstance(value, list) or not all(isinstance(row, dict) and row for row in value):
+        raise BrokerError("invalid_response", diagnostic=_response_meta(response) + "; expected=array_of_objects; shape=" + _shape(value))
     return value
 
 
@@ -178,15 +190,13 @@ class BcsReadOnly:
                 self._pause(max(1, delay))
                 continue
             self._check(response)
-            return _object(response)
+            return _portfolio_rows(response) if path == PORTFOLIO else _object(response)
         raise BrokerError("broker_unavailable")
 
-    def portfolio(self):
-        data = self._read("GET", PORTFOLIO)
-        if not data:
-            raise BrokerError("invalid_response", diagnostic="shape=object(fields=0)")
-        # No guess about valuation fields until a real response is inspected.
-        return data
+    def portfolio(self) -> list[dict]:
+        # Real BCS response: array of entries, not a single object.
+        # Do not infer the meaning of individual rows, currencies or balances yet.
+        return self._read("GET", PORTFOLIO)
 
     def limits(self):
         data = self._read("GET", LIMITS)

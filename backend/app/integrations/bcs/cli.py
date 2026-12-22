@@ -47,7 +47,7 @@ def main():
                         print("PASS limits: position rows =", len(value["depoLimit"]),
                               "; cash rows =", len(value["moneyLimits"]))
                     elif stage == "portfolio":
-                        print("PASS portfolio: received an object; valuation schema not yet verified.")
+                        print("PASS portfolio: rows =", len(value), "; valuation schema not yet verified.")
                     else:
                         print("PASS trades:", len(value.records), "of", value.reported_total,
                               "; pagination complete:", value.complete_pages)
