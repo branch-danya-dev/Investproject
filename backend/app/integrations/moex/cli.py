@@ -52,7 +52,9 @@ def main():
     parser.add_argument("--secid", default="SU26238RMFS4")
     parser.add_argument("--board", choices=["TQOB", "TQCB"], default="TQOB")
     parser.add_argument("--network-only", action="store_true", help="Diagnose public ISS connectivity without broker token")
-    parser.add_argument("--bcs", action="store_true", help="Also verify BCS quotes and order book")
+    bcs_mode = parser.add_mutually_exclusive_group()
+    bcs_mode.add_argument("--bcs", action="store_true", help="Verify BCS using interactive read-only token input")
+    bcs_mode.add_argument("--bcs-from-env", action="store_true", help="Verify BCS using BCS_READ_ONLY_REFRESH_TOKEN")
     parser.add_argument("--details", action="store_true", help="Print public market data locally")
     args = parser.parse_args()
     secid, board = args.secid.upper(), args.board
@@ -91,14 +93,17 @@ def main():
             except MarketError as exc:
                 print("FAIL MOEX", block + ":", exc.code)
                 failed = True
-    if args.bcs:
-        if not sys.stdin.isatty():
-            print("Interactive terminal required for BCS.")
-            return 2
+    if args.bcs or args.bcs_from_env:
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error")
-                token = getpass("BCS refresh token (read only): ")
+            if args.bcs_from_env:
+                token = os.environ.get("BCS_READ_ONLY_REFRESH_TOKEN", "")
+            else:
+                if not sys.stdin.isatty():
+                    print("Interactive terminal required for BCS.")
+                    return 2
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    token = getpass("BCS refresh token (read only): ")
             with BcsReadOnly(token) as broker:
                 del token
                 broker.verify_authorization()

@@ -12,6 +12,14 @@ x-backend: &backend
     APP_VERSION: 0.3.0-m3
     APP_MOEX_TRUST_ENV: ${APP_MOEX_TRUST_ENV:-false}
 services:
+  market-check:
+    profiles: [diagnostics]
+    build:
+      context: ./backend
+    environment:
+      BCS_READ_ONLY_REFRESH_TOKEN: ${BCS_READ_ONLY_REFRESH_TOKEN:-}
+      APP_MOEX_TRUST_ENV: ${APP_MOEX_TRUST_ENV:-false}
+    command: [python, -m, app.integrations.moex.cli, --bcs-from-env]
   db:
     image: postgres:18-alpine
     environment:
