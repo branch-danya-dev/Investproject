@@ -1,0 +1,28 @@
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="APP_", extra="ignore")
+
+    environment: str = "local"
+    version: str = "0.1.0-m1"
+    db_host: str = "db"
+    db_port: int = 5432
+    db_name: str = "investment"
+    db_user: str = "investment"
+    db_password: SecretStr | None = None
+    # Explicit override for isolated local tests, not required in Compose.
+    database_url: SecretStr | None = None
+
+    def sqlalchemy_url(self) -> URL:
+        if self.database_url is not None:
+            return make_url(self.database_url.get_secret_value())
+        if self.db_password is None or not self.db_password.get_secret_value():
+            raise ValueError("APP_DB_PASSWORD is required")
+        return URL.create(
+            "postgresql+psycopg", username=self.db_user,
+            password=self.db_password.get_secret_value(), host=self.db_host,
+            port=self.db_port, database=self.db_name,
+        )

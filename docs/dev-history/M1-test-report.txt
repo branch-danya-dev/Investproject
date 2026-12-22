@@ -1,0 +1,90 @@
+M1 — фактические проверки в среде разработки (2026-12-22)
+Python 3.13.5 | Node v22.16.0 | TypeScript 5.8.3
+
+...........                                                              [100%]
+11 passed in 0.84s
+
+Frontend pure TypeScript parser tests:
+TAP version 13
+# Subtest: valid readiness
+ok 1 - valid readiness
+  ---
+  duration_ms: 0.947482
+  type: 'test'
+  ...
+# Subtest: outdated migration
+ok 2 - outdated migration
+  ---
+  duration_ms: 0.150578
+  type: 'test'
+  ...
+# Subtest: database unavailable
+ok 3 - database unavailable
+  ---
+  duration_ms: 1.367277
+  type: 'test'
+  ...
+# Subtest: malformed readiness fails closed
+ok 4 - malformed readiness fails closed
+  ---
+  duration_ms: 0.144568
+  type: 'test'
+  ...
+# Subtest: HTTP errors cannot be ready
+ok 5 - HTTP errors cannot be ready
+  ---
+  duration_ms: 0.276458
+  type: 'test'
+  ...
+# Subtest: validated app info
+ok 6 - validated app info
+  ---
+  duration_ms: 0.693709
+  type: 'test'
+  ...
+1..6
+# tests 6
+# suites 0
+# pass 6
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 73.784741
+
+M0 unchanged proof of concept:
+test_amortized_nominal (__main__.Proof.test_amortized_nominal) ... ok
+test_amortizing_yield (__main__.Proof.test_amortizing_yield) ... ok
+test_budget (__main__.Proof.test_budget) ... ok
+test_closed (__main__.Proof.test_closed) ... ok
+test_dirty_and_fee (__main__.Proof.test_dirty_and_fee) ... ok
+test_duplicate_credit (__main__.Proof.test_duplicate_credit) ... ok
+test_issuer_limit (__main__.Proof.test_issuer_limit) ... ok
+test_multiunit_lot (__main__.Proof.test_multiunit_lot) ... ok
+test_offer (__main__.Proof.test_offer) ... ok
+test_one_tick (__main__.Proof.test_one_tick) ... ok
+test_passive_price (__main__.Proof.test_passive_price) ... ok
+test_reserved_cash (__main__.Proof.test_reserved_cash) ... ok
+test_stale (__main__.Proof.test_stale) ... ok
+test_thousand_not_enough (__main__.Proof.test_thousand_not_enough) ... ok
+test_unknown_deadline (__main__.Proof.test_unknown_deadline) ... ok
+test_unknown_order (__main__.Proof.test_unknown_order) ... ok
+test_unknown_yield (__main__.Proof.test_unknown_yield) ... ok
+test_wide_spread (__main__.Proof.test_wide_spread) ... ok
+test_yield (__main__.Proof.test_yield) ... ok
+
+----------------------------------------------------------------------
+Ran 19 tests in 0.001s
+
+OK
+
+Дополнительно реально выполнены:
+PASS HTTP cycle 1: migration persists, live, ready, info (SQLite + Uvicorn)
+PASS HTTP cycle 2: migration persists, live, ready, info (SQLite + Uvicorn)
+PASS YAML parsing and dependency/port/volume checks (not Docker Compose validation)
+PASS nginx -t: configuration file syntax is ok; test is successful
+PASS sh -n start.sh
+
+НЕ ВЫПОЛНЕНО: Docker Compose, PostgreSQL/psycopg integration, full React/Vite build,
+browser visual test, PowerShell launch, GitHub Actions. Docker and PostgreSQL
+are not installed, npm registry DNS is unavailable, pwsh is not installed.
