@@ -7,7 +7,8 @@
 | Этап | Документ | Состояние |
 |---|---|---|
 | M0 | `../../research/bond_core_poc.py` | Синтетический прототип; брокерская гипотеза не проверена |
-| M1 | [Project Foundation](M1-project-foundation.md) | Реализация готова; интеграционная приёмка открыта |
+| M1 | [Project Foundation](M1-project-foundation.md) | [Приёмка пройдена](M1-acceptance.md) |
+| M2 | [Broker Connector](M2-broker-connector.md) | Первый инкремент; требуется проверка реального счёта |
 
 ## Регламент
 
