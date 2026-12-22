@@ -2,8 +2,11 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
+import errno
 import json
 import re
+import socket
+import ssl
 from time import sleep
 
 import httpx
@@ -18,6 +21,51 @@ class MarketError(Exception):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+
+def network_error_code(exc: httpx.RequestError) -> str:
+    """Classify transport failures without exposing hosts, proxies or error text."""
+    chain = []
+    current = exc
+    while current is not None and all(current is not item for item in chain):
+        chain.append(current)
+        current = current.__cause__ or current.__context__
+    if any(isinstance(item, ssl.SSLCertVerificationError) for item in chain):
+        return "moex_tls_certificate_error"
+    if any(isinstance(item, ssl.SSLError) for item in chain):
+        return "moex_tls_error"
+    if any(isinstance(item, socket.gaierror) for item in chain):
+        return "moex_dns_error"
+    if isinstance(exc, httpx.ProxyError):
+        return "moex_proxy_error"
+    if isinstance(exc, httpx.ConnectTimeout):
+        return "moex_connect_timeout"
+    if isinstance(exc, httpx.ReadTimeout):
+        return "moex_read_timeout"
+    if isinstance(exc, httpx.TimeoutException):
+        return "moex_timeout"
+    if any(isinstance(item, ConnectionRefusedError) for item in chain):
+        return "moex_connection_refused"
+    if any(isinstance(item, OSError) and item.errno in
+           (errno.ENETUNREACH, errno.EHOSTUNREACH) for item in chain):
+        return "moex_route_unreachable"
+    if any(isinstance(item, ConnectionResetError) for item in chain):
+        return "moex_connection_reset"
+    if isinstance(exc, httpx.ConnectError):
+        # Some transport layers expose only a message. Match fixed markers,
+        # never return the message itself.
+        message = str(exc).lower()
+        if "certificate_verify_failed" in message or "certificate verify failed" in message:
+            return "moex_tls_certificate_error"
+        if any(marker in message for marker in ("getaddrinfo", "name resolution",
+                "name or service not known", "nodename nor servname")):
+            return "moex_dns_error"
+        return "moex_connect_error"
+    if isinstance(exc, httpx.RemoteProtocolError):
+        return "moex_protocol_error"
+    if isinstance(exc, httpx.ReadError):
+        return "moex_read_error"
+    return "moex_network_error"
 
 
 def validate_instrument(secid: str, board: str):
@@ -75,9 +123,14 @@ class SchedulePageResult:
 
 
 class MoexClient:
-    def __init__(self, *, transport=None, pause=sleep):
-        self._http = httpx.Client(base_url=BASE, timeout=httpx.Timeout(6, connect=3),
-                                  follow_redirects=False, trust_env=False, transport=transport)
+    def __init__(self, *, transport=None, pause=sleep, trust_env=False):
+        try:
+            self._http = httpx.Client(base_url=BASE, timeout=httpx.Timeout(10, connect=5),
+                                      follow_redirects=False, verify=True,
+                                      trust_env=trust_env, transport=transport)
+        except (ValueError, OSError, ImportError):
+            # E.g. malformed proxy configuration or missing custom CA bundle.
+            raise MarketError("moex_environment_configuration_error") from None
         self._pause = pause
 
     def __enter__(self):
@@ -90,8 +143,8 @@ class MoexClient:
         try:
             response = self._http.get(path, params={"iss.meta": "off", **params},
                                       headers={"Accept": "application/json"})
-        except httpx.RequestError:
-            raise MarketError("moex_network_error") from None
+        except httpx.RequestError as exc:
+            raise MarketError(network_error_code(exc)) from None
         if response.status_code != 200:
             raise MarketError("moex_http_" + str(response.status_code))
         if len(response.content) > 8_000_000:
@@ -103,6 +156,12 @@ class MoexClient:
         if not isinstance(data, dict):
             raise MarketError("moex_invalid_json")
         return data
+
+    def probe(self):
+        """Independent public ISS request; no broker token is involved."""
+        payload = self._get("/iss/index.json", {"iss.only": "engines"})
+        if not table(payload, "engines"):
+            raise MarketError("moex_empty_index")
 
     def bond(self, secid: str, board: str) -> dict:
         validate_instrument(secid, board)

@@ -5,6 +5,22 @@ type Snapshot = Record<string, unknown>;
 function text(value: unknown): string {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : '—';
 }
+const networkHints: Record<string, string> = {
+  moex_dns_error: 'Docker не смог разрешить имя iss.moex.com.',
+  moex_connect_timeout: 'Истекло время установки соединения с ISS.',
+  moex_connect_error: 'Не удалось установить соединение с ISS.',
+  moex_read_timeout: 'ISS не ответил вовремя.',
+  moex_route_unreachable: 'Сетевой маршрут до ISS недоступен.',
+  moex_connection_refused: 'Соединение с ISS отклонено.',
+  moex_connection_reset: 'Соединение с ISS сброшено.',
+  moex_tls_certificate_error: 'Не прошла проверка TLS-сертификата ISS.',
+  moex_tls_error: 'Ошибка TLS-соединения.',
+  moex_proxy_error: 'Ошибка подключения через прокси.',
+  moex_environment_configuration_error: 'Некорректная конфигурация прокси или сертификатов.',
+  moex_protocol_error: 'Удалённый сервер прервал HTTP-соединение.',
+  moex_read_error: 'Ошибка при чтении ответа ISS.',
+  moex_network_error: 'Не удалось получить ответ от ISS.',
+};
 const fields: [string, string][] = [
   ['isin', 'ISIN'], ['board', 'Режим торгов'], ['nominal', 'Текущий номинал (в валюте номинала)'],
   ['face_currency', 'Код валюты номинала'], ['settlement_currency', 'Валюта расчётов'],
@@ -29,7 +45,7 @@ export function MarketProbe() {
     if (loading) return;
     setLoading(true); setError(''); setResult(null);
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 9000);
+    const timeout = window.setTimeout(() => controller.abort(), 22000);
     try {
       const r = await fetch('/api/market/bonds/' + encodeURIComponent(secid.trim().toUpperCase()) +
         '?board=' + encodeURIComponent(board), {cache:'no-store', signal:controller.signal});
@@ -37,7 +53,8 @@ export function MarketProbe() {
       if (typeof data !== 'object' || data === null || Array.isArray(data)) throw new Error('invalid_response');
       const body = data as Snapshot;
       if (!r.ok) {
-        setError('Не удалось получить данные: ' + text(body.error));
+        const code = text(body.error);
+        setError((networkHints[code] ?? 'Не удалось получить данные') + ' (' + code + ')');
         return;
       }
       if (body.source !== 'MOEX_ISS_PUBLIC' || body.execution_ready !== false ||

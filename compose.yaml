@@ -10,6 +10,7 @@ x-backend: &backend
     APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run the start script to generate .env}
     APP_ENVIRONMENT: local
     APP_VERSION: 0.3.0-m3
+    APP_MOEX_TRUST_ENV: ${APP_MOEX_TRUST_ENV:-false}
 services:
   db:
     image: postgres:18-alpine

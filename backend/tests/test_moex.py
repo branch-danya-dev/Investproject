@@ -1,5 +1,8 @@
 from decimal import Decimal
 import json
+import errno
+import socket
+import ssl
 
 import httpx
 import pytest
@@ -153,7 +156,7 @@ def test_upstream_status_sanitized(status):
 
 
 def test_api_returns_decimal_string_and_trading_disabled(tmp_path, monkeypatch):
-    def factory():
+    def factory(**kwargs):
         return MoexClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=snapshot())))
     monkeypatch.setattr("app.main.MoexClient", factory)
     with TestClient(create_app(Settings(database_url=f"sqlite:///{tmp_path / 'test.sqlite'}"))) as client:
@@ -171,3 +174,88 @@ def test_api_upstream_failure(tmp_path, monkeypatch):
     with TestClient(create_app(Settings(database_url=f"sqlite:///{tmp_path / 'test.sqlite'}"))) as client:
         response = client.get(f"/api/market/bonds/{SECID}")
     assert response.status_code == 502 and response.json() == {"error":"moex_http_500"}
+
+
+@pytest.mark.parametrize("exception,code", [
+    (httpx.ConnectTimeout("private"), "moex_connect_timeout"),
+    (httpx.ReadTimeout("private"), "moex_read_timeout"),
+    (httpx.ProxyError("private"), "moex_proxy_error"),
+    (httpx.RemoteProtocolError("private"), "moex_protocol_error"),
+    (httpx.ConnectError("private"), "moex_connect_error"),
+    (httpx.ConnectError("CERTIFICATE_VERIFY_FAILED private"), "moex_tls_certificate_error"),
+    (httpx.ConnectError("Temporary failure in name resolution private"), "moex_dns_error"),
+])
+def test_network_errors_are_distinguished(exception, code):
+    def handler(req):
+        raise exception
+    with MoexClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(MarketError, match=code) as err:
+            client.bond(SECID, BOARD)
+    assert "private" not in str(err.value)
+
+
+@pytest.mark.parametrize("cause,code", [
+    (socket.gaierror(-2, "private"), "moex_dns_error"),
+    (ssl.SSLCertVerificationError("private"), "moex_tls_certificate_error"),
+    (ssl.SSLError("private"), "moex_tls_error"),
+    (ConnectionRefusedError(errno.ECONNREFUSED, "private"), "moex_connection_refused"),
+    (ConnectionResetError(errno.ECONNRESET, "private"), "moex_connection_reset"),
+    (OSError(errno.ENETUNREACH, "private"), "moex_route_unreachable"),
+])
+def test_wrapped_network_errors(cause, code):
+    def handler(req):
+        raise httpx.ConnectError("private") from cause
+    with MoexClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(MarketError, match=code) as err:
+            client.probe()
+    assert "private" not in str(err.value)
+
+
+def test_public_probe_uses_official_index():
+    def handler(req):
+        assert req.url.host == "iss.moex.com"
+        assert req.url.path == "/iss/index.json"
+        assert req.url.params["iss.only"] == "engines"
+        assert "Authorization" not in req.headers
+        return httpx.Response(200, json={"engines":block(["name"], [["stock"]])})
+    with MoexClient(transport=httpx.MockTransport(handler)) as client:
+        client.probe()
+
+
+def test_api_network_failure(tmp_path, monkeypatch):
+    def handler(req):
+        raise httpx.ConnectTimeout("private")
+    def factory(**kwargs):
+        assert kwargs["trust_env"] is True
+        return MoexClient(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr("app.main.MoexClient", factory)
+    with TestClient(create_app(Settings(database_url=f"sqlite:///{tmp_path / 'test.sqlite'}",
+                                        moex_trust_env=True))) as client:
+        response = client.get(f"/api/market/bonds/{SECID}")
+    assert response.status_code == 502
+    assert response.json() == {"error":"moex_connect_timeout"}
+
+
+def test_moex_default_direct_tls_and_opt_in(monkeypatch):
+    options = []
+    class FakeClient:
+        def __init__(self, **kwargs):
+            options.append(kwargs)
+        def close(self):
+            pass
+    monkeypatch.setattr("app.integrations.moex.client.httpx.Client", FakeClient)
+    with MoexClient():
+        pass
+    with MoexClient(trust_env=True):
+        pass
+    assert [entry["trust_env"] for entry in options] == [False, True]
+    assert all(entry["verify"] is True and not entry["follow_redirects"] for entry in options)
+
+
+def test_bad_proxy_config_is_sanitized(monkeypatch):
+    def fail(**kwargs):
+        raise ValueError("private proxy configuration")
+    monkeypatch.setattr("app.integrations.moex.client.httpx.Client", fail)
+    with pytest.raises(MarketError, match="moex_environment_configuration_error") as err:
+        MoexClient(trust_env=True)
+    assert "private" not in str(err.value)

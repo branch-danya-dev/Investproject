@@ -2,17 +2,56 @@
 import argparse
 from getpass import getpass
 import json
+import os
 import sys
 import warnings
 
+from app.config import Settings
 from app.integrations.moex.client import MoexClient, MarketError, EVENT_TABLES, json_safe, validate_instrument
 from app.integrations.bcs.client import BcsReadOnly, BrokerError
+
+
+def network_probe(secid, board, configured_trust_env):
+    names = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+             "http_proxy", "https_proxy", "all_proxy", "no_proxy")
+    proxy_present = any(os.environ.get(key) for key in names if key.lower() != "no_proxy")
+    ca_present = any(os.environ.get(key) for key in ("SSL_CERT_FILE", "SSL_CERT_DIR"))
+    print("MOEX configured route:", "environment" if configured_trust_env else "direct")
+    print("Container proxy variables:", "present" if proxy_present else "absent")
+    print("Container custom CA variables:", "present" if ca_present else "absent")
+    modes = [("direct", False)]
+    if proxy_present or ca_present or configured_trust_env:
+        modes.append(("environment", True))
+    any_bond_ok = False
+    for label, trust_env in modes:
+        try:
+            with MoexClient(trust_env=trust_env) as moex:
+                try:
+                    moex.probe()
+                    print("PASS", label, "ISS index")
+                except MarketError as exc:
+                    print("FAIL", label, "ISS index:", exc.code)
+                    # No duplicate request when the connection itself failed.
+                    if exc.code.startswith(("moex_dns", "moex_tls", "moex_connect",
+                            "moex_route", "moex_proxy", "moex_network", "moex_timeout",
+                            "moex_read", "moex_protocol")):
+                        continue
+                try:
+                    bond = moex.bond(secid, board)
+                    print("PASS", label, "bond:", bond["isin"])
+                    any_bond_ok = True
+                except MarketError as exc:
+                    print("FAIL", label, "bond:", exc.code)
+        except MarketError as exc:
+            print("FAIL", label, "configuration:", exc.code)
+    return 0 if any_bond_ok else 1
 
 
 def main():
     parser = argparse.ArgumentParser(description="M3 market data diagnostic")
     parser.add_argument("--secid", default="SU26238RMFS4")
     parser.add_argument("--board", choices=["TQOB", "TQCB"], default="TQOB")
+    parser.add_argument("--network-only", action="store_true", help="Diagnose public ISS connectivity without broker token")
     parser.add_argument("--bcs", action="store_true", help="Also verify BCS quotes and order book")
     parser.add_argument("--details", action="store_true", help="Print public market data locally")
     args = parser.parse_args()
@@ -24,7 +63,15 @@ def main():
     except MarketError as exc:
         print("FAIL instrument:", exc.code)
         return 2
-    with MoexClient() as moex:
+    trust_env = Settings().moex_trust_env
+    if args.network_only:
+        return network_probe(secid, board, trust_env)
+    try:
+        moex = MoexClient(trust_env=trust_env)
+    except MarketError as exc:
+        print("FAIL MOEX configuration:", exc.code)
+        return 1
+    with moex:
         try:
             bond = moex.bond(secid, board)
             print("PASS MOEX bond:", bond["isin"], "; board =", board,

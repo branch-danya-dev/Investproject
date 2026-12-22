@@ -76,7 +76,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @app.get("/api/market/bonds/{secid}")
     def market_bond(secid: str, board: str = "TQOB"):
         try:
-            with MoexClient() as moex:
+            with MoexClient(trust_env=settings.moex_trust_env) as moex:
                 result = moex.bond(secid.upper(), board.upper())
         except MarketError as exc:
             status = 400 if exc.code == "invalid_instrument" else 404 if exc.code == "instrument_not_found" else 502

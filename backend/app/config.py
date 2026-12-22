@@ -8,6 +8,8 @@ class Settings(BaseSettings):
 
     environment: str = "local"
     version: str = "0.3.0-m3"
+    # Optional: honor configured container proxies/CA for public ISS only.
+    moex_trust_env: bool = False
     db_host: str = "db"
     db_port: int = 5432
     db_name: str = "investment"
