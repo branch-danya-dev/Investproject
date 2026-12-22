@@ -8,7 +8,9 @@
 |---|---|---|
 | M0 | `../../research/bond_core_poc.py` | Синтетический прототип; брокерская гипотеза не проверена |
 | M1 | [Project Foundation](M1-project-foundation.md) | [Приёмка пройдена](M1-acceptance.md) |
-| M2 | [Broker Connector](M2-broker-connector.md) | Чтение реального счёта подтверждено; ожидается финансовая сверка |
+| M2 | [Broker Connector](M2-broker-connector.md) | Транспорт принят; финансовая сверка перенесена в M4–M6 |
+| M3 | [Market Data Engine](M3-market-data-engine.md) | Реализация; требуется проверка источников на реальных выпусках |
+| M3.2 | [Market Data Storage](M3.2-market-data-storage.md) | Хранение и синхронизация; ограничения проверки БКС указаны в журнале |
 
 ## Регламент
 

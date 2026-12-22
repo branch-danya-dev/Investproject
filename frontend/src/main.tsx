@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { parseHealth, parseInfo } from './health';
 import type { AppInfo, Health } from './health';
+import { MarketProbe } from './MarketProbe';
 import './styles.css';
 
 const labels: Record<Health, string> = {
@@ -47,14 +48,15 @@ function App() {
   const db = health === 'ready' || health === 'schema' ? 'Подключена' : health === 'database' ? 'Недоступна' : 'Не проверена';
   const schema = health === 'ready' ? 'Актуальна' : health === 'schema' ? 'Не актуальна' : 'Не проверена';
   return <main className="shell">
-    <header><span className="eyebrow">ЛИЧНЫЕ ИНВЕСТИЦИИ</span><span className="stage">{info?.stage ?? 'M2'} / BROKER CONNECTOR</span></header>
-    <section className="intro"><h1>Инвестиционный кабинет</h1><p>Подключение БКС в режиме чтения. Торговые операции отключены.</p></section>
+    <header><span className="eyebrow">ЛИЧНЫЕ ИНВЕСТИЦИИ</span><span className="stage">{info?.stage ?? 'M3'} / MARKET DATA</span></header>
+    <section className="intro"><h1>Инвестиционный кабинет</h1><p>Справочник облигаций и рыночные данные. Торговые операции отключены.</p></section>
     <section className="panel" aria-labelledby="status-heading">
       <div className="panel-heading"><div><span className="eyebrow">СОСТОЯНИЕ СИСТЕМЫ</span><h2 id="status-heading" role="status" className={`status ${health}`}><span className="dot" aria-hidden="true" />{health === 'loading' ? 'Проверка…' : labels[health]}</h2></div><button disabled={health === 'loading'} onClick={() => setAttempt(n => n + 1)}>Обновить</button></div>
       <dl><div><dt>Backend API</dt><dd>{info ? 'На связи' : 'Не подтверждён'}</dd></div><div><dt>База данных</dt><dd>{db}</dd></div><div><dt>Миграции</dt><dd>{schema}</dd></div><div><dt>Торговые операции</dt><dd>Отключены</dd></div></dl>
       <p className="muted">{checked ? `Последняя проверка: ${checked}` : 'Данные состояния ещё не получены.'}</p>
     </section>
-    <section className="next"><span className="eyebrow">ТЕКУЩИЙ ЭТАП / M2</span><h2>Подключение брокера</h2><p>БКС, режим Read-Only. Проверка выполняется в локальном терминале. Токен не вводится в браузере и не сохраняется.</p><p><code>docker compose exec backend python -m app.integrations.bcs.cli</code></p><p>История неторговых операций: экспериментальная проверка через CLI, требуется сверка с БКС.</p></section>
+    <MarketProbe />
+    <section className="next"><span className="eyebrow">ПРЕДЫДУЩИЙ ЭТАП / M2</span><h2>Подключение брокера</h2><p>БКС, режим Read-Only. Проверка выполняется в локальном терминале. Токен не вводится в браузере и не сохраняется.</p><p><code>docker compose exec backend python -m app.integrations.bcs.cli</code></p><p>История неторговых операций: экспериментальная проверка через CLI, требуется сверка с БКС.</p></section>
     <footer><span>{info?.version ?? 'Версия не подтверждена'}</span><span>Локальное приложение</span></footer>
   </main>;
 }

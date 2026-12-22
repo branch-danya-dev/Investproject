@@ -10,6 +10,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import Settings
 from app.db import database_ready, expected_heads, make_engine
 from app.logging_config import get_logger
+from app.integrations.moex.client import MoexClient, MarketError, json_safe
+from app.integrations.moex.client import validate_instrument
+from app.market.service import MarketService
 
 
 logger = get_logger()
@@ -20,13 +23,17 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     database = engine if engine is not None else make_engine(settings)
     owns_engine = engine is None
     heads = expected_heads()
+    market = MarketService(database, settings)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         logger.info("application_started")
+        if settings.market_auto_sync and database.dialect.name == "postgresql":
+            market.start()
         try:
             yield
         finally:
+            market.close()
             if owns_engine:
                 database.dispose()
             logger.info("application_stopped")
@@ -69,7 +76,57 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @app.get("/api/info")
     def info():
         return {"name": "Investment App", "version": settings.version,
-                "stage": "M2", "environment": settings.environment,
+                "stage": "M3", "environment": settings.environment,
                 "trading_enabled": False}
+
+    @app.get("/api/market/bonds/{secid}")
+    def market_bond(secid: str, board: str = "TQOB"):
+        try:
+            with MoexClient(trust_env=settings.moex_trust_env) as moex:
+                result = moex.bond(secid.upper(), board.upper())
+        except MarketError as exc:
+            status = 400 if exc.code == "invalid_instrument" else 404 if exc.code == "instrument_not_found" else 502
+            return JSONResponse(status_code=status, content={"error": exc.code})
+        return JSONResponse(content=json_safe(result))
+
+    @app.get("/api/market/instruments")
+    def instruments(q: str = "", limit: int = 50):
+        if len(q) > 160 or not 1 <= limit <= 100:
+            return JSONResponse(status_code=400, content={"error": "invalid_search"})
+        return market.search(q.strip(), limit)
+
+    @app.get("/api/market/instruments/{secid}/{board}")
+    def instrument_card(secid: str, board: str):
+        secid, board = secid.upper(), board.upper()
+        try:
+            validate_instrument(secid, board)
+        except MarketError:
+            return JSONResponse(status_code=400, content={"error": "invalid_instrument"})
+        card = market.card(secid, board)
+        if card is None:
+            return JSONResponse(status_code=404, content={"error": "instrument_not_found"})
+        if settings.market_auto_sync:
+            market.request_card(secid, board)
+        card["sync_pending"] = market.is_pending(secid, board)
+        return JSONResponse(content=json_safe(card))
+
+    @app.post("/api/market/instruments/{secid}/{board}/sync")
+    def sync_instrument(secid: str, board: str):
+        secid, board = secid.upper(), board.upper()
+        try:
+            validate_instrument(secid, board)
+        except MarketError:
+            return JSONResponse(status_code=400, content={"error": "invalid_instrument"})
+        if market.card(secid, board) is None:
+            return JSONResponse(status_code=404, content={"error": "instrument_not_found"})
+        return JSONResponse(status_code=202, content={"queued": market.request_card(secid, board, force=True)})
+
+    @app.post("/api/market/registry/sync")
+    def sync_registry():
+        return JSONResponse(status_code=202, content={"queued": market.submit("registry", lambda: market.sync.registry(force=True))})
+
+    @app.get("/api/market/registry/status")
+    def registry_status():
+        return market.registry_status()
 
     return app

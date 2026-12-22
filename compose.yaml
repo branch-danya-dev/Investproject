@@ -9,8 +9,23 @@ x-backend: &backend
     APP_DB_USER: investment
     APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run the start script to generate .env}
     APP_ENVIRONMENT: local
-    APP_VERSION: 0.2.0-m2
+    APP_VERSION: 0.3.0-m3
+    APP_MOEX_TRUST_ENV: ${APP_MOEX_TRUST_ENV:-false}
+    APP_MARKET_AUTO_SYNC: ${APP_MARKET_AUTO_SYNC:-true}
+    APP_REGISTRY_TTL_SECONDS: ${APP_REGISTRY_TTL_SECONDS:-86400}
+    APP_SPEC_TTL_SECONDS: ${APP_SPEC_TTL_SECONDS:-3600}
+    APP_QUOTE_TTL_SECONDS: ${APP_QUOTE_TTL_SECONDS:-300}
+    APP_SCHEDULE_TTL_SECONDS: ${APP_SCHEDULE_TTL_SECONDS:-86400}
+    APP_MARKET_REQUEST_INTERVAL: ${APP_MARKET_REQUEST_INTERVAL:-0.35}
 services:
+  market-check:
+    profiles: [diagnostics]
+    build:
+      context: ./backend
+    environment:
+      BCS_READ_ONLY_REFRESH_TOKEN: ${BCS_READ_ONLY_REFRESH_TOKEN:-}
+      APP_MOEX_TRUST_ENV: ${APP_MOEX_TRUST_ENV:-false}
+    command: [python, -m, app.integrations.moex.cli, --bcs-from-env]
   db:
     image: postgres:18-alpine
     environment:

@@ -29,10 +29,13 @@ jobs:
       - run: npm test && npm run build
   compose-smoke:
     runs-on: ubuntu-latest
+    env:
+      APP_MARKET_AUTO_SYNC: 'false'
     steps:
       - uses: actions/checkout@v4
       - run: ./start.sh
       - run: python3 scripts/smoke.py
+      - run: docker compose exec -T backend python - < scripts/market_storage_smoke.py
       - run: docker compose restart backend frontend && docker compose up -d --wait --wait-timeout 180
       - run: python3 scripts/smoke.py
       - if: failure()
