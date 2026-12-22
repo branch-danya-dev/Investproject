@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="APP_", extra="ignore")
 
     environment: str = "local"
-    version: str = "0.1.0-m1"
+    version: str = "0.2.0-m2"
     db_host: str = "db"
     db_port: int = 5432
     db_name: str = "investment"
