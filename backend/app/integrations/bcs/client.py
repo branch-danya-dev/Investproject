@@ -16,8 +16,9 @@ TRADES = "/trade-api-bff-trade-details/api/v1/trades/search"
 
 class BrokerError(Exception):
     """Stable, sanitized error. Never includes broker payloads or credentials."""
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, diagnostic: str = ""):
         self.code = code
+        self.diagnostic = diagnostic
         super().__init__(code)
 
 
@@ -28,14 +29,66 @@ class TradeHistory:
     complete_pages: bool
 
 
+def _response_meta(response: httpx.Response) -> str:
+    # Only controlled labels and counts; never echo headers or response bodies.
+    media = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    kind = ("json" if media == "application/json" or media.endswith("+json") else
+            "html" if media == "text/html" else "text" if media == "text/plain" else
+            "missing" if not media else "other")
+    return f"HTTP={response.status_code}; content={kind}; bytes={len(response.content)}"
+
+
+def _shape(value) -> str:
+    if isinstance(value, dict):
+        return f"object(fields={len(value)})"
+    if isinstance(value, list):
+        return f"array(items={len(value)})"
+    if value is None:
+        return "null"
+    if isinstance(value, str):
+        return "string"
+    return "scalar"
+
+
 def _object(response: httpx.Response) -> dict:
     try:
         value = json.loads(response.content, parse_float=Decimal, parse_constant=lambda _: None)
     except (ValueError, UnicodeError):
-        raise BrokerError("invalid_response") from None
+        raise BrokerError("invalid_response", diagnostic=_response_meta(response) + "; shape=non_json") from None
     if not isinstance(value, dict):
-        raise BrokerError("invalid_response")
+        raise BrokerError("invalid_response", diagnostic=_response_meta(response) + "; shape=" + _shape(value))
     return value
+
+
+def _auth_rejection(response: httpx.Response) -> str:
+    # Keycloak may include secrets or identifiers in its message. Map only known
+    # descriptions to fixed labels; do not print arbitrary error_description.
+    meta = _response_meta(response)
+    try:
+        body = _object(response)
+    except BrokerError as exc:
+        return exc.diagnostic
+    error = body.get("error")
+    description = body.get("error_description")
+    reason = "unclassified"
+    if isinstance(description, str):
+        normalized = description.strip().lower()
+        reason = {
+            "invalid refresh token": "invalid_refresh_token",
+            "token is not active": "token_not_active",
+            "session not active": "session_not_active",
+            "invalid token": "invalid_token",
+            "token expired": "token_expired",
+            "refresh token expired": "token_expired",
+            "invalid token issuer": "invalid_issuer",
+            "invalid token audience": "invalid_audience",
+            "invalid token type": "invalid_token_type",
+            "token client and authorized client don't match": "client_mismatch",
+            "maximum allowed refresh token reuse exceeded": "refresh_reuse_exceeded",
+        }.get(normalized, "unclassified")
+    known_errors = ("invalid_grant", "invalid_client", "invalid_request", "unauthorized_client")
+    safe_error = error if isinstance(error, str) and error in known_errors else "other"
+    return f"{meta}; oauth_error={safe_error}; reason={reason}"
 
 
 class BcsReadOnly:
@@ -74,7 +127,8 @@ class BcsReadOnly:
         codes = {400: "bad_request", 401: "unauthorized", 403: "forbidden",
                  429: "rate_limited"}
         raise BrokerError(codes.get(response.status_code, "broker_unavailable" if
-                                    response.status_code >= 500 else "unexpected_status"))
+                                    response.status_code >= 500 else "unexpected_status"),
+                          diagnostic=_response_meta(response))
 
     def _authorize(self):
         if self._access and self._clock() < self._expires:
@@ -82,19 +136,26 @@ class BcsReadOnly:
         response = self._send("POST", AUTH, data={"client_id": "trade-api-read",
                               "grant_type": "refresh_token", "refresh_token": self._refresh})
         if response.status_code == 400:
-            raise BrokerError("refresh_rejected")
+            raise BrokerError("refresh_rejected", diagnostic=_auth_rejection(response))
         self._check(response)
         payload = _object(response)
         token, ttl = payload.get("access_token"), payload.get("expires_in")
+        token_type = payload.get("token_type")
+        if not isinstance(token, str) or not token or not token.isascii() or any(ch.isspace() for ch in token):
+            raise BrokerError("invalid_token_response", diagnostic="field=access_token")
+        if type(ttl) not in (int, Decimal) or not 0 < ttl <= 86400:
+            raise BrokerError("invalid_token_response", diagnostic="field=expires_in")
+        if not isinstance(token_type, str) or token_type.lower() != "bearer":
+            raise BrokerError("invalid_token_response", diagnostic="field=token_type")
         rotated = payload.get("refresh_token")
         if isinstance(rotated, str) and rotated:
             self._refresh = rotated
-        if not isinstance(token, str) or not token or type(ttl) is not int or ttl <= 0:
-            raise BrokerError("invalid_token_response")
-        if payload.get("token_type", "").lower() != "bearer":
-            raise BrokerError("invalid_token_response")
         self._access = token
-        self._expires = self._clock() + max(0, ttl - 60)
+        self._expires = self._clock() + max(0, float(ttl) - 60)
+
+    def verify_authorization(self):
+        """Exchange the token independently, without revealing it."""
+        self._authorize()
 
     def _read(self, method, path, **kwargs):
         # Only documented read endpoints are permitted, even for POST search.
@@ -123,7 +184,7 @@ class BcsReadOnly:
     def portfolio(self):
         data = self._read("GET", PORTFOLIO)
         if not data:
-            raise BrokerError("invalid_response")
+            raise BrokerError("invalid_response", diagnostic="shape=object(fields=0)")
         # No guess about valuation fields until a real response is inspected.
         return data
 
@@ -131,7 +192,7 @@ class BcsReadOnly:
         data = self._read("GET", LIMITS)
         for key in ("depoLimit", "moneyLimits"):
             if not isinstance(data.get(key), list) or not all(isinstance(row, dict) for row in data[key]):
-                raise BrokerError("invalid_limits")
+                raise BrokerError("invalid_limits", diagnostic=f"field={key}; shape=" + _shape(data.get(key)))
         return data
 
     def trades(self, start: datetime, end: datetime, *, max_pages=10):
@@ -152,7 +213,7 @@ class BcsReadOnly:
             if (not isinstance(rows, list) or len(rows) > 100 or
                 not all(isinstance(row, dict) for row in rows) or type(total) is not int or
                 type(pages) is not int or total < 0 or pages < 0):
-                raise BrokerError("invalid_history")
+                raise BrokerError("invalid_history", diagnostic="records=" + _shape(rows) + "; totalRecords=" + _shape(total) + "; totalPages=" + _shape(pages))
             if first_total is None:
                 first_total, first_pages = total, pages
             if total != first_total or pages != first_pages:

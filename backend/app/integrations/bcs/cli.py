@@ -25,29 +25,51 @@ def main():
     except (EOFError, KeyboardInterrupt, Warning):
         print("Secure input unavailable.")
         return 2
+    print("Token input:", "received (hidden)" if token.strip() else "empty")
+    def report(stage, exc):
+        print(f"FAIL {stage}: {exc.code}" + (f" [{exc.diagnostic}]" if exc.diagnostic else ""))
+    failed = False
     try:
         with BcsReadOnly(token) as broker:
             del token
-            portfolio = broker.portfolio()
-            print("PASS portfolio: received an object; valuation schema not yet verified.")
-            limits = broker.limits()
-            print("PASS limits: position rows =", len(limits["depoLimit"]),
-                  "; cash rows =", len(limits["moneyLimits"]))
-            history = broker.trades(*recent_period(args.days))
-            print("PASS trades:", len(history.records), "of", history.reported_total,
-                  "; pagination complete:", history.complete_pages)
+            broker.verify_authorization()
+            print("PASS authorization: access token received; read-only client.")
+            checks = {
+                "limits": broker.limits,
+                "portfolio": broker.portfolio,
+                "trades": lambda: broker.trades(*recent_period(args.days)),
+            }
+            details = {}
+            for stage, check in checks.items():
+                try:
+                    value = check()
+                    if stage == "limits":
+                        print("PASS limits: position rows =", len(value["depoLimit"]),
+                              "; cash rows =", len(value["moneyLimits"]))
+                    elif stage == "portfolio":
+                        print("PASS portfolio: received an object; valuation schema not yet verified.")
+                    else:
+                        print("PASS trades:", len(value.records), "of", value.reported_total,
+                              "; pagination complete:", value.complete_pages)
+                        if not value.complete_pages:
+                            failed = True
+                        value = value.records
+                    if args.details:
+                        details[stage] = value
+                except BrokerError as exc:
+                    report(stage, exc)
+                    failed = True
             if args.details:
-                print(json.dumps({"portfolio": portfolio, "limits": limits,
-                                  "trades": history.records}, ensure_ascii=False, indent=2, default=str))
+                print(json.dumps(details, ensure_ascii=False, indent=2, default=str))
             print("Non-trading operations: NOT VERIFIED; no request sent.")
             print("Compare values locally with BCS; never share token or raw account data.")
     except BrokerError as exc:
-        print("FAIL:", exc.code)
+        report("authorization", exc)
         return 1
     except KeyboardInterrupt:
         print("Cancelled.")
         return 130
-    return 0
+    return int(failed)
 
 
 if __name__ == "__main__":

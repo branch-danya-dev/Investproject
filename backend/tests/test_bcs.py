@@ -133,3 +133,46 @@ def test_network_error_sanitized():
         with pytest.raises(BrokerError, match="network_error") as exc:
             b.portfolio()
         assert "secret" not in str(exc.value)
+
+
+@pytest.mark.parametrize("body,expected", [
+    ({"error":"invalid_grant","error_description":"Invalid refresh token"}, "reason=invalid_refresh_token"),
+    ({"error":"private-id","error_description":"private-secret"}, "reason=unclassified"),
+])
+def test_auth_diagnostics_no_secret(body, expected):
+    with BcsReadOnly("seed", transport=httpx.MockTransport(lambda _: httpx.Response(400, json=body))) as b:
+        with pytest.raises(BrokerError) as exc:
+            b.verify_authorization()
+        assert "HTTP=400" in exc.value.diagnostic
+        assert expected in exc.value.diagnostic
+        assert "private" not in exc.value.diagnostic
+
+
+@pytest.mark.parametrize("response,shape", [
+    (httpx.Response(200, text="<html>private-secret</html>", headers={"Content-Type":"text/html"}), "shape=non_json"),
+    (httpx.Response(200, json=[{"private-secret": 1}]), "shape=array(items=1)"),
+    (httpx.Response(200, json={}), "shape=object(fields=0)"),
+])
+def test_portfolio_diagnostic(response, shape):
+    def handler(req):
+        return auth() if req.url.path == AUTH else response
+    with BcsReadOnly("seed", transport=httpx.MockTransport(handler)) as b:
+        b.verify_authorization()
+        with pytest.raises(BrokerError, match="invalid_response") as exc:
+            b.portfolio()
+        assert shape in exc.value.diagnostic
+        assert "private" not in exc.value.diagnostic
+
+
+def test_invalid_token_type_sanitized():
+    with BcsReadOnly("seed", transport=httpx.MockTransport(lambda _: httpx.Response(
+            200, json={"access_token":"secret","expires_in":3600,"token_type":None}))) as b:
+        with pytest.raises(BrokerError, match="invalid_token_response") as exc:
+            b.verify_authorization()
+        assert exc.value.diagnostic == "field=token_type"
+
+
+def test_numeric_expiry():
+    with BcsReadOnly("seed", transport=httpx.MockTransport(lambda _: httpx.Response(
+            200, content=b'{"access_token":"secret","expires_in":3600.0,"token_type":"Bearer"}'))) as b:
+        b.verify_authorization()
