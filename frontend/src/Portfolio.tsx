@@ -102,7 +102,7 @@ export function Portfolio() {
         <div><dt>Денежный остаток</dt><dd>{amount(data.cash_total, data.cash_currency)}</dd></div>
         <div><dt>Стоимость облигаций с НКД</dt><dd>{amount(data.bonds_total, data.bonds_currency)}</dd></div>
         <div><dt>Полученные купоны</dt><dd>{data.coupons ? Object.entries(data.coupons).map(([c, v]) => amount(v, c)).join(' · ') : 'Недоступно'}</dd></div>
-        <div><dt>Финансовый результат</dt><dd>{amount(data.profit)}</dd></div>
+        <div><dt>Нереализованный результат без НКД и комиссий</dt><dd>{amount(data.profit, data.currency)}</dd></div>
       </dl>
       <h3>Денежные остатки</h3>
       <div className="table-scroll"><table><thead><tr><th>Валюта</th><th>Режим</th><th>Остаток</th><th>Заблокировано</th></tr></thead>
@@ -110,12 +110,12 @@ export function Portfolio() {
           <td>{amount(r.amount)}</td><td>{amount(r.locked)}</td></tr>)}</tbody></table></div>
       <h3>Инструменты</h3>
       <div className="table-scroll"><table><thead><tr><th>Инструмент</th><th>Режим</th><th>Количество</th>
-        <th>Стоимость</th><th>НКД</th><th>Цена покупки</th><th>Прибыль</th><th>Доля, %</th></tr></thead>
+        <th>Стоимость</th><th>НКД</th><th>Цена покупки</th><th>Результат без НКД и комиссий</th><th>Доля, %</th></tr></thead>
         <tbody>{data.positions.map((r, i) => <tr key={i}><td>{r.ticker}<small>{r.name ?? 'Нет в реестре'}</small></td>
           <td>{r.board} / {r.settlement}</td><td>{amount(r.quantity)}</td><td>{amount(r.clean_value, r.currency)}
           <small>{r.quote_time ? date(r.quote_time) : 'Нет времени котировки'}</small>
           {!r.quote_fresh && <small>Котировка не подтверждена</small>}</td><td>{amount(r.accrued, r.currency)}</td>
-          <td>{amount(r.acquisition_price)}</td><td>{amount(r.profit)}</td><td>{amount(r.share)}</td></tr>)}</tbody></table></div>
+          <td>{amount(r.acquisition_price, r.currency)}</td><td>{amount(r.profit, r.currency)}</td><td>{amount(r.share)}</td></tr>)}</tbody></table></div>
       <h3>Состояние данных</h3>
       {Object.entries(data.datasets).map(([key, v]) => <p className="muted" key={key}>
         {names[key] ?? key} · {v.result} · {date(v.last_success)} {v.error && `· ${v.error}`}

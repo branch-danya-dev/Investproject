@@ -13,6 +13,7 @@ from app.integrations.bcs.client import BrokerError, TradeHistory, OperationHist
 from app.main import create_app
 from app.market.models import Base, Instrument, Issue, Snapshot, SyncState
 from app.portfolio.auth import password_hash, verify_password
+from app.portfolio.cost import confirm_cost
 from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, LocalAuth
 from app.portfolio.sync import PortfolioSync, positions, cash, queue_sync
 from app.portfolio.view import portfolio_view
@@ -171,3 +172,36 @@ def test_only_approved_explicit_coupons_count(db, settings):
         s.add(Operation(key="pending", kind="Coupon", status="InProgress", date="2026-02-01",
                         currency="RUB", amount=Decimal("100")))
     assert portfolio_view(db, settings)["coupons"] == {"RUB": Decimal("12.34")}
+
+
+def test_confirmed_cost_and_invalidation(db, settings):
+    from app.market.sync import now
+    broker = Broker()
+    sync = PortfolioSync(db, settings, lambda: nullcontext(broker))
+    sync.run()
+    with Session(db) as s, s.begin():
+        s.add(Issue(isin="SU26238RMFS4", name="Bond"))
+        s.add(Instrument(secid="SU26238RMFS4", board="TQOB", isin="SU26238RMFS4", name="Bond", seen_at=now()))
+        s.add(Snapshot(secid="SU26238RMFS4", board="TQOB", nominal_on_settlement=Decimal(1000),
+            face_currency="RUB", settlement_currency="RUB", accrued_interest=Decimal(2),
+            last_price_pct=Decimal(99), source="MOEX", source_time=now().isoformat()))
+        for kind in ("spec", "quote"):
+            s.add(SyncState(key=f"{kind}:SU26238RMFS4:TQOB", source="MOEX", result="success",
+                            last_success=now(), incomplete=False))
+    with Session(db) as s: key = s.scalar(select(Position.key))
+    with pytest.raises(ValueError): confirm_cost(db, key, "USD", Decimal(2900))
+    confirm_cost(db, key, "RUB", Decimal(2900))
+    view = portfolio_view(db, settings)
+    assert view["positions"][0]["acquisition_price"] == Decimal(2900) / Decimal(3)
+    assert view["profit"] == Decimal(70)
+    with Session(db) as s, s.begin():
+        s.add(Operation(key="new", kind="PayIn", status="Approved", date="2026-03-01",
+                        currency="RUB", amount=Decimal(10)))
+    assert portfolio_view(db, settings)["profit"] is None
+    confirm_cost(db, key, "RUB", Decimal(2900))
+    broker.limits = lambda: {"depoLimit": [{**position(), "quantity": {"type": "T1", "value": "4"}}],
+                             "moneyLimits": [balance()]}
+    sync.run()
+    with Session(db) as s:
+        from app.portfolio.models import ConfirmedCost
+        assert s.get(ConfirmedCost, key) is None

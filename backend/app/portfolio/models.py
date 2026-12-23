@@ -92,3 +92,13 @@ class LocalSession(Base):
     __tablename__ = "portfolio_sessions"
     digest: Mapped[str] = mapped_column(String(64), primary_key=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ConfirmedCost(Base):
+    __tablename__ = "portfolio_confirmed_costs"
+    position_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    quantity: Mapped[Decimal] = mapped_column(ExactDecimal())
+    currency: Mapped[str] = mapped_column(String(12))
+    clean_cost: Mapped[Decimal] = mapped_column(ExactDecimal())
+    history_fingerprint: Mapped[str] = mapped_column(String(64))
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

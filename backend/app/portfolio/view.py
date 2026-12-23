@@ -7,7 +7,8 @@ from sqlalchemy.orm import Session
 
 from app.market.models import Instrument, Snapshot, SyncState
 from app.market.sync import fresh, state_key, now, aware
-from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control
+from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, ConfirmedCost
+from app.portfolio.cost import history_fingerprint
 
 
 def currency(value):
@@ -50,6 +51,15 @@ def position_view(s, row, settings):
     if (row.quantity is not None and snap.nominal_on_settlement is not None and
             snap.last_price_pct is not None and quote and quote.result == "success"):
         data["clean_value"] = row.quantity * snap.nominal_on_settlement * snap.last_price_pct / Decimal(100)
+    cost = s.get(ConfirmedCost, row.key)
+    control = s.get(Control, 1)
+    history_ok = control and control.state == "idle" and all((state := s.get(Dataset, key)) and state.result == "success"
+                     for key in ("positions", "trades", "operations"))
+    if (cost and history_ok and row.quantity and row.quantity > 0 and cost.quantity == row.quantity
+            and currency(cost.currency) == face and cost.history_fingerprint == history_fingerprint(s, row.ticker)):
+        data["acquisition_price"] = cost.clean_cost / row.quantity
+        if data["clean_value"] is not None and data["quote_fresh"]:
+            data["profit"] = data["clean_value"] - cost.clean_cost
     return data
 
 
@@ -64,11 +74,11 @@ def portfolio_view(engine, settings):
         # A total is meaningful only for a single currency, exchange and settlement context.
         contexts = {(currency(r["currency"]), r["exchange"], r["settlement"]) for r in balances}
         contexts.update((r["currency"], r["exchange"], r["settlement"]) for r in positions)
-        valid = (len(contexts) == 1 and bool(balances) and
+        valid = (control and control.state == "idle" and len(contexts) == 1 and bool(balances) and
                  all(datasets.get(k, {}).get("result") == "success" for k in ("positions", "cash", "other_assets")) and
                  all(r["amount"] is not None for r in balances) and
                  all(r["clean_value"] is not None and r["accrued"] is not None and r["quote_fresh"] for r in positions))
-        total = cash_total = bonds_total = None
+        total = cash_total = bonds_total = profit = None
         total_currency = cash_currency = bonds_currency = None
         cash_contexts = {(currency(r["currency"]), r["exchange"], r["settlement"]) for r in balances}
         if (len(cash_contexts) == 1 and datasets.get("cash", {}).get("result") == "success"
@@ -89,6 +99,8 @@ def portfolio_view(engine, settings):
             if total > 0:
                 for r in positions:
                     r["share"] = (r["clean_value"] + r["accrued"]) / total * Decimal(100)
+            if positions and all(r["profit"] is not None for r in positions):
+                profit = sum((r["profit"] for r in positions), Decimal(0))
         # Dividend is deliberately not treated as a coupon.
         coupons = None
         if datasets.get("operations", {}).get("result") == "success" and datasets["operations"]["complete"]:
@@ -104,7 +116,7 @@ def portfolio_view(engine, settings):
                     last_sync=control.finished_at if control else None,
                     total=total, cash_total=cash_total, bonds_total=bonds_total, currency=total_currency,
                     cash_currency=cash_currency, bonds_currency=bonds_currency,
-                    coupons=coupons, profit=None)
+                    coupons=coupons, profit=profit)
 
 
 def history_view(engine, kind, offset, limit):

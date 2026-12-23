@@ -10,7 +10,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.integrations.bcs.client import BrokerError
-from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control
+from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, ConfirmedCost
 from app.market.sync import now
 
 
@@ -136,6 +136,11 @@ class PortfolioSync:
 
     def replace(self, model, key, rows):
         with Session(self.engine) as s, s.begin():
+            if model is Position:
+                quantities = {r.key: r.quantity for r in rows}
+                for cost in s.scalars(select(ConfirmedCost)):
+                    if cost.position_key not in quantities or quantities[cost.position_key] != cost.quantity:
+                        s.delete(cost)
             s.execute(delete(model))
             s.add_all(rows)
             dataset(s, key)
