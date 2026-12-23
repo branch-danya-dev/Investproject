@@ -41,3 +41,17 @@ td small { display: block; font-size: 11px; }
 .portfolio-panel details code { display: block; margin-top: 8px; overflow-wrap: anywhere; }
 .portfolio-panel button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .portfolio-panel table { font-variant-numeric: tabular-nums; }
+.estimate { margin: 22px 0; border: 1px solid var(--border); border-radius: 12px; padding: 18px; font-variant-numeric: tabular-nums; }
+.estimate h3 { margin: 6px 0 14px; font-size: 19px; }
+.estimate .market-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 12px 0; }
+.estimate form button { background: var(--accent); color: var(--panel); border-color: var(--accent); font-weight: 600; margin: 14px 0; }
+.estimate form button:hover:not(:disabled) { filter: brightness(1.12); }
+.estimate details { margin-bottom: 12px; }
+.estimate summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+.estimate-total, .estimate-max { padding: 14px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border-radius: 9px; margin: 12px 0; }
+.estimate-total { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.estimate-total strong { color: var(--accent); font-size: 21px; overflow-wrap: anywhere; }
+.estimate-result dl { margin: 8px 0; }
+.estimate-result dl > div { padding: 9px 0; }
+.estimate-result p { overflow-wrap: anywhere; }
+@media (max-width: 520px) { .estimate .market-form { grid-template-columns: minmax(0, 1fr); } .estimate { padding: 12px; } }

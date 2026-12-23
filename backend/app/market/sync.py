@@ -242,10 +242,11 @@ class Synchronizer:
                             if "spec" in due:
                                 for field in ("nominal", "nominal_on_settlement", "face_currency", "settlement_currency",
                                               "accrued_interest", "lot_size", "min_price_step", "coupon_percent",
-                                              "coupon_amount", "next_coupon", "maturity_date"):
+                                              "coupon_amount", "next_coupon", "maturity_date", "settlement_date"):
                                     setattr(snap, field, bond.get(field))
                                 record(session, keys["spec"])
                             if "quote" in due:
+                                snap.trading_status = bond.get("trading_status")
                                 if bond["market_row_available"] and (
                                     bond["last_price_pct"] is not None or bond["exchange_yield_pct"] is not None):
                                     snap.last_price_pct = bond["last_price_pct"]

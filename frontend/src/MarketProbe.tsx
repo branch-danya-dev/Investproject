@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { BondCalculator } from './BondCalculator';
 
 type Instrument = { secid: string; board: string; isin: string; name: string };
 type Quality = { fresh: boolean; last_success: string | null; result: string; incomplete: boolean; source_time: string | null; source_stale: boolean | null };
@@ -9,7 +10,7 @@ type Card = Instrument & Record<string, unknown> & {
 type Registry = Record<string, { count: number; fresh: boolean; result: string; incomplete: boolean }>;
 const fields = [
   ['nominal', 'Текущий номинал'], ['nominal_on_settlement', 'Номинал на дату расчётов'],
-  ['face_currency', 'Валюта номинала'], ['settlement_currency', 'Валюта расчётов'],
+  ['settlement_date', 'Дата расчётов'], ['face_currency', 'Валюта номинала'], ['settlement_currency', 'Валюта расчётов'],
   ['lot_size', 'Размер лота'], ['accrued_interest', 'НКД'], ['min_price_step', 'Шаг цены'],
   ['coupon_amount', 'Размер купона'], ['coupon_percent', 'Ставка купона, %'],
   ['next_coupon', 'Ближайший купон'], ['maturity_date', 'Погашение'],
@@ -98,6 +99,8 @@ export function MarketProbe() {
         {q.incomplete ? ' · неполные данные' : ''}{q.result === 'failed' ? ' · ошибка обновления' : ''}
         {q.source_stale ? ' · время источника устарело' : ''}
         {q.source_time ? ' · время источника ' + q.source_time : ''}</p>)}
+      <BondCalculator key={path(card)} url={path(card)} tick={show(card.min_price_step)}
+        ready={card.quality.spec.fresh && !card.sync_pending} />
       <dl>{fields.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{show(card[key])}</dd></div>)}</dl>
       <h2>Расписание выплат</h2>
       {!card.schedule.length && <p>Расписание не подтверждено.</p>}

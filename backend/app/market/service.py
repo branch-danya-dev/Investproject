@@ -87,7 +87,8 @@ class MarketService:
                     "source": "MOEX_ISS_PUBLIC"}
             fields = ("nominal", "nominal_on_settlement", "face_currency", "settlement_currency",
                       "accrued_interest", "lot_size", "min_price_step", "last_price_pct",
-                      "exchange_yield_pct", "coupon_percent", "coupon_amount", "next_coupon", "maturity_date")
+                      "exchange_yield_pct", "coupon_percent", "coupon_amount", "next_coupon", "maturity_date",
+                      "settlement_date", "trading_status")
             data.update({field: getattr(snap, field) if snap else None for field in fields})
             quality = {}
             for kind in ("spec", "quote", "schedule"):

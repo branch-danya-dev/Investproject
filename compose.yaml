@@ -9,7 +9,7 @@ x-backend: &backend
     APP_DB_USER: investment
     APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Run the start script to generate .env}
     APP_ENVIRONMENT: local
-    APP_VERSION: 0.4.0-m4
+    APP_VERSION: 0.5.0-m5
     APP_MOEX_TRUST_ENV: ${APP_MOEX_TRUST_ENV:-false}
     APP_MARKET_AUTO_SYNC: ${APP_MARKET_AUTO_SYNC:-true}
     APP_REGISTRY_TTL_SECONDS: ${APP_REGISTRY_TTL_SECONDS:-86400}
