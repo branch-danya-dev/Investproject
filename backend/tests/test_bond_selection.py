@@ -26,25 +26,25 @@ INPUT = dict(budget="2000.00", min_annual_pct="0", goal="yield", fee_pct="0.1",
              maturity_by=(TODAY + timedelta(days=2000)).isoformat())
 
 
-def add_bond(s, symbol, years, price, **fields):
+def add_bond(s, symbol, years, price, board=BOARD, **fields):
     start = TODAY + timedelta(days=1)
     end = (start + timedelta(days=365 * years)).isoformat()
-    isin = "ISIN" + symbol
-    name = "ОФЗ-ПД " + symbol
+    isin = symbol if board == "TQCB" else "ISIN" + symbol
+    name = ("ОФЗ-ПД " if board == BOARD else "Компания ") + symbol
     s.add(Issue(isin=isin, name=name))
     terms = dict(bond_type=FIXED, registry_maturity=end, registry_currency="SUR", active=True)
-    s.add(Instrument(secid=symbol, board=BOARD, name=name, isin=isin, seen_at=now(), **{**terms, **fields}))
-    s.add(Snapshot(secid=symbol, board=BOARD, nominal=D(1000), nominal_on_settlement=D(1000),
+    s.add(Instrument(secid=symbol, board=board, name=name, isin=isin, seen_at=now(), **{**terms, **fields}))
+    s.add(Snapshot(secid=symbol, board=board, nominal=D(1000), nominal_on_settlement=D(1000),
                    face_currency="SUR", settlement_currency="RUB", lot_size=1, min_price_step=D("0.01"),
                    accrued_interest=D("5"), settlement_date=start.isoformat(), maturity_date=end,
                    trading_status="T", last_price_pct=D("1"), next_coupon=end, source="MOEX"))
     for kind in ("spec", "quote", "schedule", "coupons", "amortizations", "offers"):
-        s.add(SyncState(key=state_key(kind, symbol, BOARD), result="success", last_success=now(), source="MOEX"))
+        s.add(SyncState(key=state_key(kind, symbol, board), result="success", last_success=now(), source="MOEX"))
     for kind, amount in (("coupon", "100"), ("redemption", "1000")):
-        s.add(ScheduleEvent(secid=symbol, board=BOARD, kind=kind, event_key=kind, event_date=end,
+        s.add(ScheduleEvent(secid=symbol, board=board, kind=kind, event_key=kind, event_date=end,
                             amount=D(amount), currency="SUR", raw={"ISIN": isin}))
     if price:
-        s.add(AskSnapshot(secid=symbol, board=BOARD, requested_at=now(), finished_at=now(),
+        s.add(AskSnapshot(secid=symbol, board=board, requested_at=now(), finished_at=now(),
                           source_time=now(), asks=[[price, 5]]))
 
 
@@ -209,3 +209,94 @@ def test_invalid_and_unauthorized_requests(db, api):
 def test_rate_ties_have_deterministic_order():
     rows = [dict(annual_pct=D("12.34"), maturity="2030-01-01", secid=s) for s in ["ZZ", "AA"]]
     assert rank(rows, "yield") == rows[::-1]
+
+
+CORP = "RU0000000001"
+OTHER = "RU0000000002"
+INN = "1234567890"
+LIMITS = dict(agency="acra", minimum_rating="AA-", min_turnover="1000000", min_depth=3,
+              max_spread_pct="0.2", issuer_cap="3000")
+
+
+@pytest.fixture
+def corporate_market(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        s.add(SyncState(key="registry:TQCB", result="success", last_success=now(), source="MOEX"))
+        for symbol in (CORP, OTHER):
+            add_bond(s, symbol, 1, "100.10", board="TQCB", issuer_inn=INN,
+                     issuer_name=symbol, security_type="exchange_bond")
+            s.flush()
+            s.get(AskSnapshot, (symbol, "TQCB")).bids = [["99.8", 10], ["99.9", 3]]
+    market.corporate.board = (now(), {(x, x): dict(turnover=D(v), turnover_at=now().isoformat(), trades=42)
+                                      for x, v in [(CORP, 1000000), (OTHER, 999999)]})
+    for symbol in (CORP, OTHER):
+        rating = dict(agency="acra", level="AA-", value="AA-(RU)", published=TODAY.isoformat())
+        market.corporate.ratings[symbol, INN] = now(), {"acra": rating}, None
+    yield market
+    market.close()
+
+
+def corporate_result(market, **limits):
+    with Session(market.engine) as s:
+        return compare(s, market, Criteria(**{**INPUT, "budget": "10000", "corporate": {**LIMITS, **limits}}))
+
+
+def test_inclusive_limits_after_accrued_and_commission(corporate_market):
+    result = corporate_result(corporate_market)
+    assert result["skipped"] == {"turnover": 1}
+    row, = result["matches"]
+    assert row["board"] == "TQCB" and row["total"] == D("1007.01")
+    assert row["remaining"] == D("8992.99") and row["corporate"]["spread_pct"] == D("0.2")
+    assert row["max_lots"] == 2 and row["limited_by"] == "issuer"
+    result = corporate_result(corporate_market, issuer_cap="1007.01")
+    assert result["matches"][0]["max_lots"] == 1
+    result = corporate_result(corporate_market, issuer_cap="10000")
+    assert result["matches"][0]["limited_by"] == "best_ask" and result["matches"][0]["max_lots"] == 5
+
+
+@pytest.mark.parametrize("change,reason", [
+    ({"max_spread_pct": "0.19999999"}, "spread"), ({"min_depth": 4}, "depth"),
+    ({"minimum_rating": "AA"}, "below_rating"), ({"agency": "expert"}, "rating_missing"),
+    ({"issuer_cap": "1007.00"}, "issuer_limit")
+])
+def test_one_failed_limit_rejects_issue(corporate_market, change, reason):
+    result = corporate_result(corporate_market, **change)
+    assert not result["matches"] and result["rejected"][0]["reason"] == reason
+
+
+@pytest.mark.parametrize("bids,reason", [([], "no_bid"), ([["100.1", 10]], "invalid_book"),
+                                          ([["99.9", 8], ["99.9", 4]], "invalid_book")])
+def test_no_fallback_to_last_trade_or_crossed_bid(db, corporate_market, bids, reason):
+    with Session(db) as s, s.begin():
+        s.get(AskSnapshot, (CORP, "TQCB")).bids = bids
+    result = corporate_result(corporate_market)
+    assert not result["matches"] and result["rejected"][0]["reason"] == reason
+
+
+def test_held_issue_of_same_inn_consumes_cap_and_ambiguous_values_block(db, corporate_market):
+    def position(key, settlement):
+        return Position(key=key, ticker=OTHER, board="TQCB", settlement=settlement, instrument_type="BOND",
+                        exchange="MOEX", quantity=D(2), locked_sell=0, locked_buy=0,
+                        locked_sell_value=0, locked_buy_value=0)
+
+    with Session(db) as s, s.begin():
+        s.add(position("p1", "T1"))
+        snap = s.get(Snapshot, (OTHER, "TQCB"))
+        snap.last_price_pct, snap.source_time = D("90"), now().isoformat()
+    result = corporate_result(corporate_market, issuer_cap="2817.01")
+    assert result["matches"][0]["corporate"]["exposure"] == D("1810.00")
+    assert result["skipped"] == {"held": 1}
+    assert corporate_result(corporate_market, issuer_cap="2817")["rejected"][0]["reason"] == "issuer_limit"
+    with Session(db) as s, s.begin():
+        s.add(position("p2", "T0"))
+    assert corporate_result(corporate_market)["rejected"][0]["reason"] == "issuer_unknown"
+    with Session(db) as s, s.begin():
+        s.get(Instrument, (OTHER, "TQCB")).issuer_inn = None
+    assert corporate_result(corporate_market)["error"] == "issuer_unknown"
+
+
+def test_invalid_corporate_input_never_uses_defaults(api):
+    for change in ({"issuer_cap": "0"}, {"minimum_rating": "ANY"}, {"min_depth": 1.1},
+                   {"min_turnover": 1}, {"agency": "any"}, {"max_spread_pct": "0"}, {"auto_buy": True}):
+        assert api.post(PATH, json={**INPUT, "corporate": {**LIMITS, **change}}).status_code == 422

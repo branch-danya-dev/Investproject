@@ -182,6 +182,14 @@ class MoexClient:
         if not table(payload, "engines"):
             raise MarketError("moex_empty_index")
 
+    def corporate_board(self):
+        payload = self._get("/iss/engines/stock/markets/bonds/boards/TQCB/securities.json",
+                            {"iss.only": "securities,marketdata",
+                             "securities.columns": "SECID,BOARDID,ISIN,STATUS,FACEUNIT,CURRENCYID,LOTSIZE,"
+                                                   "BONDSUBTYPE,OFFERDATE,PUTOPTIONDATE,CALLOPTIONDATE",
+                             "marketdata.columns": "SECID,BOARDID,TRADINGSTATUS,SYSTIME,NUMTRADES,VALTODAY_RUR"})
+        return table(payload, "securities"), table(payload, "marketdata")
+
     def registry(self, *, max_pages=200):
         """Read paginated security identities and authoritative board membership.
 
@@ -228,12 +236,16 @@ class MoexClient:
                     continue
                 if identity.get('ISIN') != isin:
                     incomplete = True
+                    identity = {}
                 status = row.get('STATUS')
                 active = True if status == 'A' else False if identity.get('IS_TRADED') == 0 else None
                 entries.append({'secid': secid, 'board': board, 'isin': isin,
                                 'name': row.get('SECNAME') or row.get('SHORTNAME') or secid,
                                 'bond_type': row.get('BONDTYPE'), 'registry_maturity': row.get('MATDATE'),
                                 'registry_currency': row.get('FACEUNIT'),
+                                'issuer_inn': identity.get('EMITENT_INN'),
+                                'issuer_name': identity.get('EMITENT_TITLE'),
+                                'security_type': identity.get('TYPE'),
                                 'active': active})
             result[board] = (entries, incomplete)
         return result

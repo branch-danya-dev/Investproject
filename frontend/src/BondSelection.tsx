@@ -2,15 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { dateLabel } from './eventFormat';
 import { fixedAmount } from './portfolioFormat';
 import { formatted, rateLabel } from './bondScenario';
-import { criteria, reasonLabel, remainingSeconds, type SelectionInputs } from './selection';
+import { agencies, blankLimits, criteria, gradeLabel, grades, reasonLabel, remainingSeconds,
+  type CorporateInputs, type SelectionInputs } from './selection';
 
-type Issue = { secid: string; name: string };
+type Credit = {
+  issuer: string; inn: string; agency: string; rating: string | null; published: string | null; checked_at: string;
+  turnover: string; trades: number; turnover_at: string; bid?: string; ask?: string; bid_size?: number; ask_size?: number;
+  spread_pct?: string; exposure?: string; cap?: string; after_lot?: string;
+};
+type Issue = { secid: string; name: string; corporate?: Credit | null };
 type Match = Issue & {
   isin: string; board: string; maturity: string; settlement: string; ask_pct: string; total: string;
   accrued: string; fee: string; remaining: string; annual_pct: string; profit: string;
   book_at: string; max_lots: number; limited_by: string;
 };
 type Comparison = {
+  skipped: Record<string, number>;
   as_of: string; expires_at: string | null; matches: Match[]; rejected: (Issue & { reason: string })[];
   available: number; offset: number; count: number; reserve: string; fee_pct: string; fee_source: string;
 };
@@ -20,11 +27,29 @@ type Props = {
   onFailure: (error: unknown) => void; investor: boolean; revision: string;
 };
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' });
+const limits: Record<string, string> = { depth: 'предел стакана', budget: 'предел бюджета', issuer: 'лимит эмитента',
+  best_ask: 'объём по лучшей цене' };
+const phases: Record<string, string> = { turnover: 'Проверяем оборот MOEX', ratings: 'Проверяем рейтинги выпусков в базе ЦБ',
+  market: 'Загружаем графики MOEX', books: 'Получаем стаканы БКС' };
+
+function CreditInfo({ data: c }: { data: Credit }) {
+  return <>
+    <p>{c.issuer} · ИНН {c.inn}</p>
+    {c.rating && c.published && <p><b>{agencies[c.agency]} · {c.rating}</b> от {dateLabel(c.published)}
+      <span className="muted"> · проверено в {clock(c.checked_at)} МСК</span></p>}
+    <p>Оборот {fixedAmount(c.turnover)} · сделок {c.trades} · MOEX на {clock(c.turnover_at)} МСК</p>
+    {c.bid && c.ask && c.spread_pct && <p>Спрос {formatted(c.bid)}% × {c.bid_size} лот. · предложение {formatted(c.ask)}% × {c.ask_size} лот.
+      {' · '}спред <b>{rateLabel(c.spread_pct)}</b></p>}
+    {c.exposure && c.cap && <p>У эмитента {fixedAmount(c.exposure)}
+      {c.after_lot && ' · с новым лотом ' + fixedAmount(c.after_lot)} · лимит {fixedAmount(c.cap)}</p>}
+  </>;
+}
 
 function Option({ item }: { item: Match }) {
   return <article>
     <div className="panel-heading"><strong>{item.name}</strong><strong>{rateLabel(item.annual_pct)} годовых</strong></div>
     <p className="muted">{item.isin} · {item.secid} · {item.board}</p>
+    {item.corporate && <CreditInfo data={item.corporate}/>}
     <p>Один лот <b>{fixedAmount(item.total)}</b> · остаток {fixedAmount(item.remaining)}</p>
     <details>
       <summary>Цена и выплаты до {dateLabel(item.maturity)}</summary>
@@ -35,8 +60,7 @@ function Option({ item }: { item: Match }) {
         <div><dt>НКД в стоимости лота</dt><dd>{fixedAmount(item.accrued)}</dd></div>
         <div><dt>Брокерская комиссия</dt><dd>{fixedAmount(item.fee)}</dd></div>
         <div><dt>Результат по графику до налогов</dt><dd>{fixedAmount(item.profit)}</dd></div>
-        <div><dt>Доступно лотов по стакану и бюджету</dt><dd>{item.max_lots} · {
-          item.limited_by === 'depth' ? 'предел стакана' : item.limited_by === 'budget' ? 'предел бюджета' : 'предел расчёта'}</dd></div>
+        <div><dt>Доступно лотов по условиям</dt><dd>{item.max_lots} · {limits[item.limited_by] || 'предел расчёта'}</dd></div>
       </dl>
     </details>
   </article>;
@@ -67,10 +91,15 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
     return () => window.clearInterval(id);
   }, [result]);
 
-  function update(field: keyof SelectionInputs, value: string) {
+  const corp = values.corporate;
+  function update<K extends keyof SelectionInputs>(field: K, value: SelectionInputs[K]) {
     cancel();
     setValues(previous => ({ ...previous, [field]: value }));
     setPage(0);
+  }
+
+  function changeLimit(key: keyof CorporateInputs, value: string) {
+    if (corp) update('corporate', { ...corp, [key]: value, ...(key === 'agency' ? { grade: '' } : {}) });
   }
 
   function start(next: number) {
@@ -87,7 +116,7 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
         const response = await request('/bond-selection', 'POST', input, controller.signal);
         if (controller.signal.aborted) return;
         if ('pending' in response && Date.now() - started < 360000) {
-          const phase = response.pending === 'market' ? 'Загружаем графики MOEX' : 'Получаем стаканы БКС';
+          const phase = phases[response.pending];
           const loadingRegistry = response.pending === 'registry';
           setStatus(loadingRegistry ? 'Обновляется реестр MOEX. Подбор продолжится автоматически, это может занять несколько минут.' :
             phase + ' · осталось ' + response.waiting + ' из ' + response.count);
@@ -109,10 +138,13 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
 
   const seconds = result?.expires_at ? remainingSeconds(result.expires_at, time) : 0;
   return <section className="selection" aria-labelledby="selection-title">
-    <div className="panel-heading"><h3 id="selection-title">Подбор облигаций</h3><span className="eyebrow">ОФЗ-ПД · RUB</span></div>
-    <p>Сравните по одному лоту рублёвых ОФЗ с постоянным купоном. Исключаем уже открытые позиции.
+    <div className="panel-heading"><h3 id="selection-title">Подбор облигаций</h3><span className="eyebrow">{corp ? 'TQCB' : 'ОФЗ-ПД'} · RUB</span></div>
+    <p>Сравните по одному лоту рублёвых облигаций с фиксированным купоном. Исключаем уже открытые позиции.
       Бюджет задаётся для расчёта, деньги на счёте не резервируются.</p>
     <form className="market-form" onSubmit={e => { e.preventDefault(); start(0); }}>
+      <label>Тип облигаций<select value={corp ? 'corporate' : 'ofz'}
+        onChange={e => update('corporate', e.target.value === 'corporate' ? blankLimits : undefined)}>
+        <option value="ofz">ОФЗ-ПД</option><option value="corporate">Корпоративные</option></select></label>
       <label>Бюджет, ₽<input inputMode="decimal" required placeholder="Сумма" value={values.budget}
         onChange={e => update('budget', e.target.value)} /></label>
       <label>Погашение до включительно<input type="date" required value={values.maturity}
@@ -124,12 +156,37 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
         <option value="maturity">Раньше погашение</option></select></label>
       <label>Комиссия брокера, %<input inputMode="decimal" required={!investor} value={values.fee}
         placeholder={investor ? 'БКС «Инвестор» · 0%' : 'Укажите ставку'} onChange={e => update('fee', e.target.value)} /></label>
+      {corp && <>
+        <label>Агентство<select required value={corp.agency} onChange={e => changeLimit('agency', e.target.value)}>
+          <option value="">Выберите агентство</option>
+          {Object.entries(agencies).map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></label>
+        <label>Рейтинг выпуска от<select required disabled={!corp.agency} value={corp.grade}
+          onChange={e => changeLimit('grade', e.target.value)}>
+          <option value="">Выберите порог</option>
+          {corp.agency && grades.map(g => <option key={g} value={g}>{gradeLabel(corp.agency, g)}</option>)}</select></label>
+        <label>Оборот за день от, ₽<input inputMode="decimal" required value={corp.turnover}
+          onChange={e => changeLimit('turnover', e.target.value)} /></label>
+        <label>Лотов с каждой стороны от<input inputMode="numeric" required value={corp.depth}
+          onChange={e => changeLimit('depth', e.target.value)} /></label>
+        <label>Спред до, %<input inputMode="decimal" required value={corp.spread}
+          onChange={e => changeLimit('spread', e.target.value)} /></label>
+        <label>Лимит на эмитента, ₽<input inputMode="decimal" required value={corp.cap}
+          onChange={e => changeLimit('cap', e.target.value)} /></label>
+      </>}
       <button className="compare" type="submit" disabled={pending}>Сравнить выпуски</button>
     </form>
-    <p className="muted">По три выпуска в порядке погашения. Цель задаёт сортировку внутри группы. У каждого варианта свой расчёт на весь бюджет.</p>
+    {corp && <p className="muted">Рейтинг выпуска по ISIN из <a href="https://ratings.cbr.ru/" target="_blank" rel="noreferrer">базы ЦБ</a> за последние 365 дней.
+      Оборот MOEX может запаздывать. Спред считается от середины лучших цен БКС, объём проверяется на этих ценах.
+      Лимит по ИНН включает оценку облигаций TQCB с НКД и расходы на покупку. Риск других компаний группы не учитывается.</p>}
+    <p className="muted">По три выпуска {corp ? 'по убыванию оборота до проверки рейтинга и стакана' : 'в порядке погашения'}.
+      Цель задаёт сортировку внутри группы. Каждый вариант рассчитывается отдельно.</p>
     {status && <p role="status">{status}</p>}
     {pending && <button onClick={cancel}>Остановить сравнение</button>}
     {result && <>
+      {corp && Object.keys(result.skipped).length > 0 && <details>
+        <summary>Исключены до проверки рейтингов</summary>
+        {Object.entries(result.skipped).map(([k, n]) => <p key={k}>{reasonLabel(k)} · {n}</p>)}
+      </details>}
       <p className="muted">{result.available ? 'Выпуски ' + (result.offset + 1) + '–' + (result.offset + result.count) +
         ' из ' + result.available : 'В этом диапазоне нет новых выпусков для сравнения'} · {clock(result.as_of)} МСК ·
         комиссия {formatted(result.fee_pct)}% {result.fee_source === 'manual' ? 'вручную' : 'по тарифу БКС'}</p>
@@ -142,7 +199,8 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
       </> : <p>В этой группе нет подходящих выпусков по проверенным данным.</p>}
       <p className="reserve">Сохранить в резерве <b>{fixedAmount(result.reserve)}</b> · без покупки</p>
       {result.rejected.length > 0 && (!result.expires_at || seconds > 0) && <details open><summary>Причины исключения · {result.rejected.length}</summary>
-        {result.rejected.map(r => <p key={r.secid}><b>{r.name}</b> · {reasonLabel(r.reason)}</p>)}</details>}
+        {result.rejected.map(r => <article key={r.secid}><p><b>{r.name}</b> · {r.secid} · {reasonLabel(r.reason)}</p>
+          {r.corporate && <CreditInfo data={r.corporate}/>}</article>)}</details>}
       <div className="selection-nav">
         {page > 0 && <button onClick={() => start(page - 1)}>Предыдущая группа</button>}
         {result.available > 0 && <button onClick={() => start(page)}>Обновить цены</button>}
