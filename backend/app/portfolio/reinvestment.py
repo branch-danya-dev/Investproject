@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, ROUND_DOWN
+from typing import Literal
 
 from pydantic import Field, model_validator
 from sqlalchemy import select
@@ -31,10 +32,14 @@ class Strategy(StrictModel):
     amortizations: str = Field(pattern=PERCENT)
     redemptions: str = Field(pattern=PERCENT)
     rule: str | None = Field(default=None, min_length=1, max_length=60, pattern=LABEL)
+    # Existing saved strategies keep their original, inexpensive single-window behaviour.
+    search_mode: Literal["all", "group"] = "group"
+    monthly_target: str = Field(default="0", pattern=MONEY)
 
     @model_validator(mode="after")
     def check_limits(self):
         if (min(Decimal(self.daily_limit), Decimal(self.purchase_limit)) <= 0 or
+                (Decimal(self.monthly_target) > 0 and not self.rule) or
                 any(Decimal(getattr(self, name)) > 100 for name in set(SOURCES.values()))):
             raise ValueError("invalid_limits")
         return self

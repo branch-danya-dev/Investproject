@@ -646,3 +646,137 @@ def test_batch_worker_limits_pace_and_releases_each_book(db, monkeypatch):
     assert len(set(calls)) == 12 and pauses == [0.3] * 11
     process_batch(db, Broker())
     assert len(set(calls)) == 14
+
+
+def scan_plan(s, market, *, goal="0", budget="1700", limit="1100", restart=False):
+    policy = SimpleNamespace(purchase_limit=limit, monthly_target=goal, search_mode="all")
+    return propose(s, market, Criteria(**{**INPUT, "budget": budget}), policy,
+                   {"available": D(budget), "cash": D("5000")}, None, restart=restart)
+
+
+def test_full_scan_uses_all_windows_and_one_budget_and_refreshes_prices(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        for i in range(23):
+            add_bond(s, f"NEW{i:02d}", 3, "39" if i == 22 else "99")
+        s.flush()
+        first = scan_plan(s, market, limit="850")
+        assert first["pending"] == "scan" and first["scan"]["checked"] == 12
+        assert first["scan"]["universe"] == 25 and "items" not in first
+        # The registry changes between polls. Never count the new issue or skip the old tail.
+        add_bond(s, "AAA", 1, "10")
+        s.get(Instrument, ("NEW11", BOARD)).active = False
+        s.flush()
+        assert scan_plan(s, market, limit="850")["scan"]["checked"] == 24
+        assert scan_plan(s, market, limit="850")["pending"] == "final"
+        s.get(AskSnapshot, ("NEW22", BOARD)).asks = [["41", 5]]
+        s.flush()
+        plan = scan_plan(s, market, limit="850")
+        assert plan["count"] == plan["universe"] == 25 and plan["scan"]["passed"] == 24
+        assert {r["secid"] for r in plan["items"]} == {"NEW22", "LATER"}
+        assert plan["items"][0]["ask_pct"] == 41
+        assert plan["total"] == D("1636.64") and plan["remaining"] == D("63.36")
+        assert len({r["secid"] for r in plan["skipped"] + plan["items"]}) == 25
+        assert next(r for r in plan["skipped"] if r["secid"] == "NEW11")["reason"] == "universe_changed"
+        s.get(Instrument, ("NEW11", BOARD)).active = True
+        s.flush()
+        assert scan_plan(s, market, limit="850", restart=True)["scan"]["universe"] == 26
+    market.close()
+
+
+def test_finalists_fail_closed_and_are_replaced_without_old_quotes(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        for i in range(13):
+            add_bond(s, f"L{i}", 4, "95")
+        s.flush()
+        assert scan_plan(s, market)["pending"] == "scan"
+        assert scan_plan(s, market)["pending"] == "final"
+        s.get(AskSnapshot, ("LATER", BOARD)).error = "stale_book"
+        s.flush()
+        replacement = scan_plan(s, market)
+        assert replacement["pending"] == "final" and "items" not in replacement
+        result = scan_plan(s, market)
+        assert result["scan"]["fresh"] == 12 and result["scan"]["replacements"] == 1
+        assert not any(i["secid"] == "LATER" for i in result["items"])
+        assert any(i["secid"] == "LATER" and i["reason"] == "stale_book" for i in result["skipped"])
+    market.close()
+
+
+def extra_coupon(s, name, days, amount):
+    date = (TODAY + timedelta(days=days)).isoformat()
+    s.get(Snapshot, (name, BOARD)).next_coupon = date
+    s.add(ScheduleEvent(secid=name, board=BOARD, kind="coupon", event_key="extra", event_date=date,
+                        amount=D(amount) if amount else None, currency="RUB", raw={}))
+
+
+def test_target_diversifies_coupons_instead_of_filling_highest_yield(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        # The high-yield issue already covers one month with a single lot.
+        s.get(Instrument, ("EARLY", BOARD)).active = False
+        add_bond(s, "OTHER_MONTH", 3, "90")
+        s.flush()
+        extra_coupon(s, "LATER", 45, "120")
+        extra_coupon(s, "OTHER_MONTH", 90, "50")
+        s.flush()
+        kwargs = dict(limit="1900", budget="1800")
+        assert scan_plan(s, market, **kwargs)["pending"] == "final"
+        base = scan_plan(s, market, **kwargs)
+        assert len(base["items"]) == 1 and base["items"][0]["lots"] == 2
+        assert scan_plan(s, market, goal="50", **kwargs)["pending"] == "final"
+        plan = scan_plan(s, market, goal="50", **kwargs)
+        assert [i["lots"] for i in plan["items"]] == [1, 1]
+        assert plan["total"] == D("1711.72")
+        goal = plan["comparison"]["coupon_goal"]
+        assert goal["covered_before"] == 0 and goal["covered_after"] == 2
+        assert len(goal["months"]) == 12 and goal["months"][0]["month"] != TODAY.isoformat()[:7]
+        assert goal["gap_before"] == 600 and goal["gap_after"] == 500
+        assert sum(m["added"] for m in goal["months"]) == 170
+    market.close()
+
+
+def test_coupon_goal_excludes_capital_and_uses_existing_coupons(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        existing_bond(s)
+        extra_coupon(s, "EARLY", 40, "30")
+        extra_coupon(s, "LATER", 40, "120")
+        add_bond(s, "GAP", 3, "90")
+        s.flush()
+        extra_coupon(s, "GAP", 90, "50")
+        s.flush()
+        assert scan_plan(s, market, goal="50", budget="950")["pending"] == "final"
+        result = scan_plan(s, market, goal="50", budget="950")
+        assert result["items"][0]["secid"] == "GAP"
+        goal = result["comparison"]["coupon_goal"]
+        with_payment = next(m for m in goal["months"] if m["month"] == (TODAY + timedelta(days=40)).isoformat()[:7])
+        assert with_payment["before"] == 60 and with_payment["gap"] == 0
+        assert goal["covered_after"] == goal["covered_before"] + 1
+        s.get(ScheduleEvent, ("EARLY", BOARD, "extra")).amount = None
+        s.flush()
+        blocked = scan_plan(s, market, goal="50", budget="950")
+        assert blocked["reason"] == "coupon_data" and "items" not in blocked
+        assert blocked["comparison"]["coupon_goal"]["gap_before"] is None
+    market.close()
+
+
+def test_goal_allocation_combines_lots_and_applies_group_limit_once(db, corporate_market):
+    rule = Criteria(**{**INPUT, "budget": "4000", "corporate":
+        dict(LIMITS, min_turnover="0", issuer_cap="4000", groups=[dict(GROUP, cap="3050")])})
+    strategy = SimpleNamespace(search_mode="all", monthly_target="50", purchase_limit="2200")
+    with Session(db) as s, s.begin():
+        for i, symbol in enumerate((CORP, OTHER)):
+            stamp = (TODAY + timedelta(days=45 + i * 44)).isoformat()
+            s.get(Snapshot, (symbol, "TQCB")).next_coupon = stamp
+            s.add(ScheduleEvent(secid=symbol, board="TQCB", kind="coupon", event_key="extra",
+                                event_date=stamp, amount=D(50), currency="RUB", raw={}))
+        s.flush()
+        args = s, corporate_market, rule, strategy, {"available": D(4000), "cash": D(4000)}, None
+        assert propose(*args)["pending"] == "final"
+        plan = propose(*args)
+        assert sorted(i["lots"] for i in plan["items"]) == [1, 2]
+        assert len(plan["items"]) == len(set(i["isin"] for i in plan["items"]))
+        assert plan["total"] <= 3050 and plan["items"][-1]["impacts"][-1]["after"] == plan["total"]
+        assert all(i["total"] <= 2200 for i in plan["items"])
+        assert plan["comparison"]["coupon_goal"]["covered_after"] >= 2

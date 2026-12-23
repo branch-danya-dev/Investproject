@@ -29,12 +29,13 @@ class PlanningRequest(StrictModel):
     library_revision: str | None = Field(default=None, pattern=VERSION)
     strategy: Strategy | None = None
     page: int = Field(default=0, ge=0, le=3000)
+    restart: bool = False
 
     @model_validator(mode="after")
     def check_request(self):
         if (self.action in ("preview", "save")) != (self.strategy is not None):
             raise ValueError("invalid_strategy")
-        if self.page and self.action not in ("preview", "plan"):
+        if (self.page or self.restart) and self.action not in ("preview", "plan"):
             raise ValueError("invalid_page")
         return self
 
@@ -101,7 +102,8 @@ def process(session, market, request=None):
             return dict(saved=True, revision=stored.revision)
         result["summary"] = summary
         if action in ("preview", "plan"):
-            result["plan"] = (propose(session, market, rule, strategy, summary, account.revision, request.page)
+            result["plan"] = (propose(session, market, rule, strategy, summary, account.revision,
+                                      request.page, request.restart)
                               if rule else dict(reason="no_rule"))
         return result
     except Incomplete as exc:

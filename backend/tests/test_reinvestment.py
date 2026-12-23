@@ -35,7 +35,7 @@ def operation(key, at, amount, kind="PayIn"):
 
 @pytest.fixture
 def db(monkeypatch):
-    for module in ("portfolio.fees", "portfolio.reinvestment_api"):
+    for module in ("portfolio.fees", "portfolio.reinvestment_api", "bonds.reinvestment"):
         monkeypatch.setattr("app." + module + ".now", lambda: AT)
     engine = create_engine("sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     Base.metadata.create_all(engine)
@@ -172,6 +172,26 @@ def test_rule_revision_pending_quotes_and_reconfirmation(api, monkeypatch):
     assert blocked["reason"] == "rules_changed" and "plan" not in blocked
     result = post(api, strategy=strategy, revision=rev, library_revision=revision).json()
     assert result["saved"] and result["revision"] != rev
+
+
+def test_target_scope_validation_and_settings_roundtrip(api):
+    criteria = dict(budget="1600", maturity_by="2031-02-01", min_annual_pct="0", goal="yield", fee_pct="0.1")
+    key = api.post("/api/portfolio/bond-selection/rules", json=dict(
+        COMMAND, action="save", name="OFZ", criteria=criteria)).json()["revision"]
+    strategy = dict(STRATEGY, rule="OFZ", search_mode="all", monthly_target="50.03")
+    for fields in (dict(monthly_target="-1"), dict(monthly_target="1.001"), dict(monthly_target=1.2),
+                   dict(rule=None), dict(search_mode="other")):
+        assert post(api, strategy={**strategy, **fields}).status_code == 422
+    assert post(api, strategy=strategy, library_revision=key, restart=True).status_code == 422
+    preview = post(api, "preview", strategy, library_revision=key).json()
+    goal = preview["plan"]["comparison"]["coupon_goal"]
+    assert preview["plan"]["reason"] == "no_budget" and goal["gap_after"] == "600.36"
+    assert goal["months"][0]["month"] == "2027-01" and goal["months"][-1]["month"] == "2027-12"
+    assert api.get(URL).json()["settings"] is None
+    rev = post(api, strategy=strategy, library_revision=key).json()["revision"]
+    assert api.get(URL).json()["settings"] == strategy
+    plan = api.post(URL, json=dict(COMMAND, action="plan", revision=rev)).json()
+    assert plan["plan"]["comparison"]["coupon_goal"] == goal
 
 
 def test_pause_excludes_receipts_before_next_start(api, db):

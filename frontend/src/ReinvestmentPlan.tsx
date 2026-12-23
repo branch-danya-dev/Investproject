@@ -17,7 +17,9 @@ type Pick = {
   total: string; fee: string; accrued: string; annual_pct: string; book_at: string; settlement: string;
   impacts: { name: string; before: string; after: string; cap: string }[];
 };
-type Plan = { reason: string } | { pending: string; count: number; waiting: number } | {
+type Scan = { checked: number; universe: number; passed: number; fresh?: number; started_at: string; final: boolean };
+type Plan = { reason: string; comparison?: Projection } | { pending: string; count: number; waiting: number; scan?: Scan } | {
+  scan: Scan | null;
   items: Pick[]; skipped: { name: string; reason: string }[]; count: number; universe: number;
   page: number; offset: number; page_size: number; comparison: Projection; as_of: string;
   expires_at: string | null; total: string; remaining: string; budget: string; outside: string; goal: string;
@@ -56,29 +58,42 @@ function Breakdown({ value: v }: { value: Summary }) {
   </>;
 }
 
-function Proposal({ plan, time, move, busy }: { plan: Plan; time: number; move: (page: number) => void; busy: boolean }) {
-  if ('pending' in plan) return <p role="status">{message('waiting_' + plan.pending)} · осталось {plan.waiting} из {plan.count}</p>;
+function Proposal({ plan, time, move, busy }: { plan: Plan; time: number; move: (page: number, restart?: boolean) => void; busy: boolean }) {
+  if ('pending' in plan) return <div role="status" className="scan-state">
+    {plan.scan && plan.scan.universe > 0 && <>
+      <p>Проверено {plan.scan.checked} из {plan.scan.universe} · предварительно прошли {plan.scan.passed}</p>
+      <progress aria-label="Поиск по всей выборке" max={plan.scan.universe} value={plan.scan.checked}/>
+    </>}
+    <p>{message('waiting_' + plan.pending)}{plan.count > 0 && ' · осталось ' + plan.waiting + ' из ' + plan.count}</p>
+    {plan.scan && <p className="muted">Оставьте кабинет открытым. Результат появится после проверки всех групп и обновления цен выбранных выпусков.</p>}
+  </div>;
   if ('reason' in plan) return <><p>{message(plan.reason)}</p>
+    {plan.comparison && <PortfolioProjection value={plan.comparison}/>}
     {['page_changed', 'expired'].includes(plan.reason) && <button disabled={busy} onClick={() => move(0)}>Начать с первой группы</button>}</>;
   const seconds = plan.expires_at ? remainingSeconds(plan.expires_at, time) : 0;
   const expired = !!plan.expires_at && seconds === 0;
   const end = plan.offset + plan.count;
   return <article>
     <div className="panel-heading">
-      <b>{plan.count ? 'Выпуски ' + (plan.offset + 1) + '–' + end + ' из ' + plan.universe : 'Нет выпусков по условиям правила'}</b>
-      {plan.universe > plan.page_size && <div className="period-nav">
+      <b>{plan.scan ? 'Проверено ' + plan.scan.checked + ' из ' + plan.scan.universe :
+        plan.count ? 'Выпуски ' + (plan.offset + 1) + '–' + end + ' из ' + plan.universe : 'Нет выпусков по условиям правила'}</b>
+      {plan.scan && <button disabled={busy} onClick={() => move(0, true)}>Искать заново</button>}
+      {!plan.scan && plan.universe > plan.page_size && <div className="period-nav">
         <button disabled={busy || plan.page === 0} onClick={() => move(plan.page - 1)}>← Назад</button>
         <button disabled={busy || end >= plan.universe} onClick={() => move(plan.page + 1)}>Следующие →</button>
       </div>}
     </div>
-    {plan.universe > plan.page_size && <p className="muted">У каждой группы свой вариант на весь бюджет. При переходе он заменит текущий.</p>}
+    {plan.scan ? <p className="muted">Поиск с {date(plan.scan.started_at)} МСК. Предварительно прошли {plan.scan.passed}.
+      Подтверждены на финальных ценах {plan.scan.fresh}. Группы проверены последовательно. В плане до 12 выпусков.</p> :
+      plan.universe > plan.page_size && <p className="muted">У каждой группы свой вариант на весь бюджет. При переходе он заменит текущий.</p>}
     {expired ? <div className="reserve"><p role="status">Цены устарели. Сравнение ниже относится к расчёту на {date(plan.as_of)} МСК.</p>
       <button disabled={busy} onClick={() => move(plan.page)}>Обновить цены</button></div> : <>
     <p><b>В плане {fixedAmount(plan.total)}</b> · останется {fixedAmount(plan.remaining)} из {fixedAmount(plan.budget)}</p>
-    <p className="muted">Приоритет · {plan.goal === 'yield' ? 'выше доходность' : 'раньше погашение'}.
+    <p className="muted">Приоритет · {plan.comparison.coupon_goal && 'сократить дефицит купонов, затем '}
+      {plan.goal === 'yield' ? 'выше доходность' : 'раньше погашение'}.
       {plan.expires_at && ' Цены ещё ' + seconds + ' с.'}</p>
     {/[1-9]/.test(plan.outside) && <p>Сверх бюджета выбранного правила останется {fixedAmount(plan.outside)}.</p>}
-    {!plan.items.length && <p>Подходящих лотов в этой группе нет. Сумма остаётся на следующий расчёт.</p>}
+    {!plan.items.length && <p>Подходящих лотов с подтверждённой ценой нет. Сумма остаётся на следующий расчёт.</p>}
     {plan.items.map(r => <article key={r.secid}>
       <div className="panel-heading"><b>{r.name}</b><strong>{fixedAmount(r.total)}</strong></div>
       <p>{r.lots} лот. · {r.units} шт. · цена {formatted(r.ask_pct)}% номинала · {rateLabel(r.annual_pct)} годовых до налогов</p>
@@ -106,19 +121,21 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
   const run = useRef<AbortController | null>(null);
   const timer = useRef<number | undefined>(undefined);
   const draftOwner = useRef<State | null>(null);
+  const previewRunning = useRef(false);
 
   function cancel() {
     run.current?.abort();
     window.clearTimeout(timer.current);
   }
   function change(field: keyof Strategy, value: string | null) {
+    previewRunning.current = false;
     draftOwner.current = state;
     cancel(); setBusy(false); setConfirm(null); setStatus(''); setEditing(true);
     setDraft(old => ({ ...old, [field]: value }));
     setState(old => old && { ...old, plan: undefined, summary: undefined });
   }
 
-  async function send(action: Action, snapshot: State, page = 0) {
+  async function send(action: Action, snapshot: State, page = 0, restart = false) {
     if (!account || account !== snapshot.account_revision) return;
     let strategy: Strategy | undefined;
     if (action === 'save' || action === 'preview') {
@@ -128,19 +145,22 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
     if ((action === 'save' || action === 'pause') && confirm !== action) {
       cancel(); setConfirm(action); setStatus(''); return;
     }
+    previewRunning.current = action === 'preview' && strategy?.search_mode === 'all';
     if (action === 'preview') draftOwner.current = snapshot;
     setSaving(action === 'save' || action === 'pause');
     cancel(); setBusy(true); setStatus(''); setConfirm(null);
     const controller = new AbortController();
     run.current = controller;
     let start = Date.now();
-    const body = { action, page, account_revision: account, revision: snapshot.revision,
+    let progress = '';
+    const body = { action, page, restart, account_revision: account, revision: snapshot.revision,
       library_revision: snapshot.library_revision, strategy };
 
     async function poll() {
       try {
         const response = await request('/reinvestment', 'POST', body, controller.signal) as State | { error: string };
         if (controller.signal.aborted) return;
+        body.restart = false;
         if ('error' in response || response.reason) {
           setStatus(message('error' in response ? response.error : response.reason!));
           setState(old => old && { ...old, plan: undefined, summary: undefined });
@@ -149,11 +169,17 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
           reload(n => n + 1);
         } else {
           setTime(Date.now());
-          setState(old => response.plan && 'pending' in response.plan && old?.plan && 'page' in old.plan &&
+          setState(old => response.plan && 'pending' in response.plan && !response.plan.scan && old?.plan && 'page' in old.plan &&
             page === old.plan.page && old.summary?.as_of === response.summary?.as_of ? old : response);
           if (response.plan && 'pending' in response.plan) {
+            const current = response.plan.scan;
+            if (current) {
+              const checkpoint = [current.checked, current.final, response.plan.pending, response.plan.waiting].join('/');
+              if (checkpoint !== progress) { progress = checkpoint; start = Date.now(); }
+              setBusy(true);
+            }
             if (Date.now() - start < 360000) {
-              timer.current = window.setTimeout(() => void poll(), 2500);
+              timer.current = window.setTimeout(() => void poll(), ['scan', 'final'].includes(response.plan.pending) ? 250 : 2500);
               return;
             }
             setStatus('Не все цены получены. Обновите расчёт позже.');
@@ -169,9 +195,10 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
             }, delay);
           }
         }
-        setBusy(false); setSaving(false);
+        previewRunning.current = false; setBusy(false); setSaving(false);
       } catch (e) {
         if (!controller.signal.aborted) {
+          previewRunning.current = false;
           setBusy(false); setSaving(false); setStatus('Не удалось получить расчёт. Обновите настройки.');
           setState(old => old && { ...old, plan: undefined, summary: undefined }); onFailure(e);
         }
@@ -206,7 +233,9 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
       const owner = draftOwner.current;
       if (owner?.account_revision === account && owner.revision === data.revision &&
           owner.library_revision === data.library_revision) {
-        setEditing(true); setState({ ...data, summary: undefined }); return;
+        setEditing(true); setState({ ...data, summary: undefined });
+        if (previewRunning.current) void send('preview', data);
+        return;
       }
       draftOwner.current = null;
       setDraft(initialDraft(data.settings, data.enabled)); setState(data);
@@ -232,7 +261,7 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
         {editing && <p className="selection-order">Предпросмотр без сохранения</p>}
         <Breakdown value={state.summary}/>
         {state.plan && <Proposal plan={state.plan} time={time} busy={busy}
-          move={page => void send(editing ? 'preview' : 'plan', state, page)}/>}
+          move={(page, restart) => void send(editing ? 'preview' : 'plan', state, page, restart)}/>}
         {!state.plan && !state.settings?.rule && <p>{message('no_rule')}</p>}
       </>}
       <details open={!state.enabled || editing || !!state.reason}>
@@ -248,7 +277,16 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
             {draft.rule && !state.rules.includes(draft.rule) && <option value={draft.rule} disabled>Правило удалено</option>}
             {state.rules.map(name => <option key={name}>{name}</option>)}
           </select></label>
+          <label>Охват поиска<select disabled={saving} value={draft.search_mode} onChange={e => change('search_mode', e.target.value)}>
+            <option value="all">Вся выборка · один план</option><option value="group">По группам · до 12 выпусков</option>
+          </select></label>
+          <label>Цель по купонам, ₽ в месяц<input inputMode="decimal" disabled={saving} value={draft.monthly_target}
+            onChange={e => change('monthly_target', e.target.value)}/></label>
         </div>
+        <p>Цель действует на 12 полных месяцев со следующего месяца, до налогов. Учитываются купоны текущих и новых бумаг.
+          Ноль отключает цель.</p>
+        <p className="muted">Сначала выбираются лоты, которые сильнее сокращают месячные дефициты на рубль затрат.
+          Остаток распределяется по приоритету правила. Полный поиск может занять несколько минут.</p>
         <p className="muted">Сохраните правило в «Подборе облигаций», чтобы подключить выпуски. Его бюджет дополнительно ограничит план. При изменении долей пересчитывается весь текущий период.</p>
         <div className="selection-nav">
           <button disabled={busy} onClick={() => { setEditing(true); void send('preview', state); }}>Предпросмотр</button>
@@ -260,14 +298,14 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
         {state.enabled && !editing && <button disabled={busy} onClick={() => void send('plan', state)}>Обновить расчёт</button>}
         {state.enabled && <button disabled={busy} onClick={() => void send('pause', state)}>
           {confirm === 'pause' ? 'Подтвердить остановку' : 'Остановить расчёт'}</button>}
-        {busy && !saving && <button onClick={() => { cancel(); setBusy(false); setState({ ...state, plan: undefined }); }}>Отменить запрос</button>}
+        {busy && !saving && <button onClick={() => { previewRunning.current = false; cancel(); setBusy(false); setState({ ...state, plan: undefined }); }}>Отменить запрос</button>}
       </div>
       {confirm && <p role="status">{confirm === 'pause' ? 'При следующем включении начнётся новый период. Стартовую сумму нужно будет проверить заново.' :
         'Сохранить условия для текущего счёта? Сохранение разрешает только расчёт плана.'}</p>}
     </>}
     {status && <p role="status">{status}</p>}
     {account && (status || editing || confirm) && <button disabled={saving} onClick={() => {
-      draftOwner.current = null; reload(n => n + 1);
+      previewRunning.current = false; draftOwner.current = null; reload(n => n + 1);
     }}>Загрузить сохранённые настройки</button>}
   </section>;
 }

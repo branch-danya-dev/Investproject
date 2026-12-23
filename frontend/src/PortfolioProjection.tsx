@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { fixedAmount } from './portfolioFormat';
 import { formatted, rateLabel } from './bondScenario';
-import { categories, chart, firstMonth, monthName, warningLabel, type Category, type Projection } from './projection';
+import { categories, chart, firstMonth, monthName, targetPercent, warningLabel, type Category, type CouponGoal, type Projection } from './projection';
 
 const percent = (v: string | null) => v == null ? '—' : rateLabel(v);
 const cash = (v: string | null) => v == null ? '—' : fixedAmount(v);
@@ -76,6 +76,42 @@ function MonthlyForecast({ windows, as_of }: Projection) {
   </section>;
 }
 
+function CouponCoverage({ goal }: { goal: CouponGoal }) {
+  return <section className="coupon-coverage" aria-label="Достижение купонной цели">
+    <h4>Купоны · цель {cash(goal.target)} в месяц</h4>
+    <p>{monthName(goal.months[0].month)} – {monthName(goal.months[11].month)} · до налогов</p>
+    {goal.complete ? <div className="forecast-totals">
+      <div>Месяцев с целью<strong>{goal.covered_before} → {goal.covered_after} из 12</strong></div>
+      <div>Не хватает сейчас<strong>{cash(goal.gap_before)}</strong></div>
+      <div>Не хватит по плану<strong>{cash(goal.gap_after)}</strong></div>
+    </div> : <p className="payment-warning">Есть неподтверждённые выплаты. Итог по цели недоступен.</p>}
+    <div className="goal-months">
+      {goal.months.map(m => {
+        const coverage = targetPercent(m.after, goal.target);
+        const current = targetPercent(m.before, goal.target);
+        return <div key={m.month} title={monthName(m.month) + ' · после ' + fixedAmount(m.after)}>
+          <span>{monthName(m.month)}</span>
+          <span className="goal-track" aria-hidden="true">
+            {coverage !== null && <span style={{ width: coverage + '%' }}/>}
+            {current !== null && <span style={{ width: current + '%' }}/>}
+          </span>
+          <strong className={coverage === 100 ? 'fulfilled' : ''}>
+            {coverage === 100 ? 'Цель достигнута' : m.gap === null ? 'Нет данных' : 'Не хватает ' + cash(m.gap)}
+          </strong>
+        </div>;
+      })}
+    </div>
+    <div className="forecast-legend"><span>Сейчас</span><span>От новых бумаг</span></div>
+    <details><summary>Суммы по месяцам</summary>
+      <div className="table-scroll"><table><thead><tr><th>Месяц</th><th>Сейчас</th><th>Новые</th><th>По плану</th><th>Дефицит</th></tr></thead>
+        <tbody>{goal.months.map(m => <tr key={m.month}><th scope="row">{monthName(m.month)}</th>
+          <td>{cash(m.before)}</td><td>{cash(m.added)}</td><td>{cash(m.after)}</td><td>{cash(m.gap)}</td></tr>)}</tbody>
+      </table></div>
+    </details>
+    <p className="muted">Учитываются только купоны. Избыток в одном месяце не уменьшает дефицит других месяцев.</p>
+  </section>;
+}
+
 export function PortfolioProjection({ value: v }: { value: Projection }) {
   const a = v.before, b = v.after;
   const rows = [
@@ -87,6 +123,7 @@ export function PortfolioProjection({ value: v }: { value: Projection }) {
     ['Весь портфель', cash(a.total), cash(b.total)],
   ];
   return <section className="projection" aria-label="Портфель до и после реинвестирования">
+    {v.coupon_goal && <CouponCoverage goal={v.coupon_goal}/>}
     <h4>Портфель до и после покупки</h4>
     <div className="table-scroll"><table><thead><tr><th>Показатель</th><th>Сейчас</th><th>По плану</th></tr></thead>
       <tbody>{rows.map(r => <tr key={r[0]}><th scope="row">{r[0]}</th><td>{r[1]}</td><td>{r[2]}</td></tr>)}</tbody>

@@ -27,11 +27,11 @@ def breakdown(rows):
     return dict(**parts, total=total(parts.values()))
 
 
-def payments_by_month(today, events, missing):
+def payments_by_month(today, events, missing, *, full_year=False):
     """Twelve-month windows starting in Moscow's current month, including empty months."""
     by_month = defaultdict(list)
     first = today.year * 12 + today.month - 1
-    last = first
+    last = first + 12 if full_year else first
     for event in sorted(events, key=lambda e: (e["date"], e["secid"], e["kind"])):
         stamp = day(event["date"])
         if stamp <= today:
@@ -113,14 +113,30 @@ def weight(amount, portfolio):
     return (amount * 100 / portfolio).quantize(Decimal("0.00000001"))
 
 
-def project(session, settings, cash, items, receipts, at):
+def coupon_goal(windows, target):
+    """Only coupon cash in the next 12 full calendar months. Surpluses never roll forward."""
+    months = []
+    for row in windows[0]["months"][1:] + windows[1]["months"][:1]:
+        before, after = row["before"]["coupon"], row["after"]["coupon"]
+        months.append(dict(month=row["month"], before=before, after=after,
+                           added=row["added"]["coupon"],
+                           prior_gap=None if before is None else max(ZERO, target - before),
+                           gap=None if after is None else max(ZERO, target - after)))
+    complete = all(m["gap"] is not None for m in months)
+    return dict(target=target, months=months, complete=complete,
+                covered_before=sum(m["prior_gap"] == 0 for m in months) if complete else None,
+                covered_after=sum(m["gap"] == 0 for m in months) if complete else None,
+                gap_before=total(m["prior_gap"] for m in months), gap_after=total(m["gap"] for m in months))
+
+
+def project(session, settings, cash, items, receipts, at, target=ZERO):
     """Use one reconciled cash balance. Mark new holdings at gross cost including accrued, excluding fee."""
     with localcontext() as ctx:
         ctx.prec = 100
-        return _project(session, settings, cash, items, receipts, at)
+        return _project(session, settings, cash, items, receipts, at, target)
 
 
-def _project(session, settings, cash, items, receipts, at):
+def _project(session, settings, cash, items, receipts, at, target):
     today = at.astimezone(MOSCOW).date()
     warnings, missing = [], set()
     events = list(receipts)
@@ -189,5 +205,7 @@ def _project(session, settings, cash, items, receipts, at):
         issuer["after"] = total([issuer["before"], issuer["added"]])
         issuer["before_pct"] = weight(issuer["before"], before["total"])
         issuer["after_pct"] = weight(issuer["after"], after["total"])
+    windows = payments_by_month(today, events, missing, full_year=target > 0)
     return dict(before=before, after=after, issuers=list(issuers.values()), fees=fees,
-                as_of=today.isoformat(), warnings=warnings, windows=payments_by_month(today, events, missing))
+                as_of=today.isoformat(), warnings=warnings, windows=windows,
+                coupon_goal=coupon_goal(windows, target) if target > 0 else None)

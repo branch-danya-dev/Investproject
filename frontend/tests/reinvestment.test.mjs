@@ -28,3 +28,17 @@ test('rejects unknown, negative and out-of-range amounts or shares', () => {
   for (const key of ['opening_changed', 'baseline_changed', 'rules_changed', 'cash', 'locked', 'no_budget'])
     assert.ok(planningMessage(key));
 });
+
+test('new strategies scan all issues and existing settings retain their previous scope', () => {
+  const { search_mode, monthly_target, ...legacy } = limits;
+  assert.equal(search_mode, 'all');
+  assert.equal(monthly_target, '0');
+  assert.equal(initialDraft(legacy, true).search_mode, 'group');
+  assert.equal(initialDraft(legacy, true).monthly_target, '0');
+  assert.equal(normalizeStrategy({ ...limits, rule: 'A', monthly_target: '1 234,05' }).monthly_target, '1234.05');
+  assert.equal(normalizeStrategy({ ...limits, monthly_target: '' }).monthly_target, '0');
+  assert.throws(() => normalizeStrategy({ ...limits, monthly_target: '1' }));
+  for (const invalid of ['-2', '1e2', '0,001', '5.', 'lots']) {
+    assert.throws(() => normalizeStrategy({ ...limits, rule: 'A', monthly_target: invalid }));
+  }
+});

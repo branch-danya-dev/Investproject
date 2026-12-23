@@ -154,7 +154,8 @@ def rank(rows, goal):
     return sorted(rows, key=priority)
 
 
-def run_comparison(session, market, scenarios, page, account_revision=None, *, pricing=None, size=GROUP):
+def run_comparison(session, market, scenarios, page, account_revision=None, *, pricing=None, size=GROUP,
+                   window=None):
     """Build a union before pagination, then read each book and payment schedule only once."""
     settings, at = market.settings, now()
     today = at.astimezone(MOSCOW).date()
@@ -198,7 +199,8 @@ def run_comparison(session, market, scenarios, page, account_revision=None, *, p
     start = page * size
     if start and start >= len(eligible):
         return dict(error="page_changed")
-    group = eligible[start:start + size]
+    group = (window(eligible, results[0]["rejected"]) if window is not None
+             else eligible[start:start + size])
     if is_corporate:
         entries, response = market.corporate.group_ratings(market, group, at)
         if response:

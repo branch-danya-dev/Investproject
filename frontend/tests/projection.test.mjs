@@ -1,8 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { monthName, chart, firstMonth, warningLabel } from '../.test-build/projection.js';
+import { monthName, chart, firstMonth, warningLabel, targetPercent } from '../.test-build/projection.js';
 
 const row = (current, added) => ({ before: { coupon: current }, added: { coupon: added }, events: [] });
+
+test('coupon target bars never round a shortfall up to a completed month', () => {
+  assert.equal(targetPercent(null, '100'), null);
+  assert.equal(targetPercent('75.00', '100.0'), 75);
+  assert.equal(targetPercent('0', '0'), null);
+  assert.equal(targetPercent('999999999999999.98', '999999999999999.99'), 99.99);
+  assert.equal(targetPercent('120.93', '50.0'), 100);
+});
 
 test('month names stay on the original Moscow calendar across new year', () => {
   assert.equal(monthName('2026-12'), 'дек 2026');
