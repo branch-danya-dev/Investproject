@@ -13,6 +13,7 @@ from app.integrations.bcs.client import BcsReadOnly
 from app.market.sync import Synchronizer, aware, now
 from app.market.models import Instrument
 from app.portfolio.fees import refresh_account
+from app.portfolio.simulation_worker import process_simulation
 from app.portfolio.models import Control, FeeProfile, Position
 from app.portfolio.sync import PortfolioSync, worker_lock
 
@@ -86,7 +87,8 @@ def main():
                     tick(engine, settings, broker, startup=startup)
                     startup = False
                 except Exception: print("portfolio_worker_retry", flush=True)
-                try: process_batch(engine, broker)
+                try:
+                    process_batch(engine, broker, simulation_step=lambda: process_simulation(engine, settings, broker))
                 except Exception: print("book_worker_retry", flush=True)
                 if settings.market_auto_sync and monotonic() >= next_market:
                     try: refresh_owned_market(engine, settings)

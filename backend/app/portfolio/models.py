@@ -90,6 +90,19 @@ class Control(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class Simulation(Base):
+    """One explicit paper run per immutable planning snapshot. No ledger references."""
+    __tablename__ = "portfolio_simulations"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_tag: Mapped[str] = mapped_column(String(64), index=True)
+    account_revision: Mapped[str] = mapped_column(String(32))
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    pending: Mapped[bool] = mapped_column(Boolean, index=True)
+    plan: Mapped[dict] = mapped_column(JSON)
+    results: Mapped[list[dict]] = mapped_column(JSON)
+
+
 class ReinvestmentPolicy(Base):
     __tablename__ = "portfolio_reinvestment_policy"
     account_tag: Mapped[str] = mapped_column(String(64), primary_key=True)

@@ -107,7 +107,7 @@ def _propose(session, market, rule, strategy, summary, revision, page, restart):
         return dict(reason="coupon_data")
     plan["skipped"].extend({k: rejected[k] for k in ("secid", "name", "reason")}
                            for rejected in outcome["rejected"])
-    return dict(**plan, as_of=data["as_of"], expires_at=data["expires_at"], budget=ceiling,
+    return dict(**plan, as_of=data["as_of"], expires_at=data["expires_at"], budget=ceiling, fee_pct=outcome["fee_pct"],
                 page=page, offset=data["offset"], page_size=BOOK_BATCH, comparison=comparison,
                 scan=data.get("scan"), count=data["count"], universe=data["available"], goal=rule.goal,
                 outside=summary["available"] - ceiling)

@@ -132,6 +132,14 @@ td small { display: block; font-size: 11px; }
 
 .projection { margin-top: 16px; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .projection h4 { margin: 18px 0 10px; font-size: 15px; }
+.paper-journal { margin: 14px 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--accent) 3%, var(--panel)); overflow-wrap: anywhere; }
+.paper-journal h4 { margin: 0; font-size: 16px; }
+.paper-journal .panel-heading { flex-wrap: wrap; gap: 6px; }
+.paper-journal [role=status] { color: var(--accent); font-size: 13px; }
+.paper-journal .simulation-note { color: var(--warn); }
+.paper-journal .selection-nav button { white-space: normal; }
+.paper-journal > p:last-child { margin-bottom: 0; }
+@media (max-width: 520px) { .paper-journal { padding: 10px; } }
 .scan-state progress { width: 100%; accent-color: var(--accent); height: 12px; }
 .coupon-coverage { --new: #c6832a; border-bottom: 1px solid var(--border); padding-bottom: 12px; }
 .goal-months { margin: 12px 0; }

@@ -41,7 +41,7 @@ class PricingInputs:
     at: datetime
 
 
-def prepare_pricing(session, settings, identity, scenario):
+def prepare_pricing(session, settings, identity, scenario, *, observed_book=None):
     at = now()
     inst = session.get(Instrument, identity, with_for_update=True)
     if inst is None:
@@ -77,7 +77,7 @@ def prepare_pricing(session, settings, identity, scenario):
         if (inst.active is not True or snap.trading_status != "T" or
                 not fresh(quote, settings.quote_ttl_seconds, at) or quote.result == "failed"):
             raise EstimateError("trading_unconfirmed")
-        book = request_book(session, identity, at)
+        book = observed_book if observed_book is not None else request_book(session, identity, at)
         if book is None:
             return None
     return PricingInputs(inst, snap, terms, settlement, book, aware(spec.last_success), at)

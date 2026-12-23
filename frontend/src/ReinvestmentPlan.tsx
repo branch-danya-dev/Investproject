@@ -5,6 +5,7 @@ import { reasonLabel, remainingSeconds } from './selection';
 import { amounts, blankStrategy, initialDraft, normalizeStrategy, planningMessage, sources, type Strategy } from './reinvestment';
 import type { SelectionRequest } from './SelectionRules';
 import { PortfolioProjection } from './PortfolioProjection';
+import { SimulationJournal } from './SimulationJournal';
 import type { Projection } from './projection';
 
 type Summary = {
@@ -19,7 +20,7 @@ type Pick = {
 };
 type Scan = { checked: number; universe: number; passed: number; fresh?: number; started_at: string; final: boolean };
 type Plan = { reason: string; comparison?: Projection } | { pending: string; count: number; waiting: number; scan?: Scan } | {
-  scan: Scan | null;
+  scan: Scan | null; simulation_id?: string;
   items: Pick[]; skipped: { name: string; reason: string }[]; count: number; universe: number;
   page: number; offset: number; page_size: number; comparison: Projection; as_of: string;
   expires_at: string | null; total: string; remaining: string; budget: string; outside: string; goal: string;
@@ -256,10 +257,15 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
       <span className="eyebrow">{!state ? 'Проверка счёта' : state.enabled ? 'Расчёт включён' : 'Расчёт выключен'}</span></div>
     <p>План показывает возможные покупки. Приложение не выставляет заявки и не резервирует деньги.</p>
     {!account && <p>Для расчёта нужен подтверждённый счёт БКС. Дождитесь синхронизации.</p>}
+    {state?.summary && <>
+      {editing && <p className="selection-order">Предпросмотр без сохранения</p>}
+      <Breakdown value={state.summary}/>
+    </>}
+    {account && <SimulationJournal key={account} request={request} account={account} time={time}
+      busy={busy || saving || !!confirm} onFailure={onFailure}
+      plan={state?.account_revision === account && state.plan && 'items' in state.plan ? state.plan : null}/>}
     {state && <>
       {state.summary && <>
-        {editing && <p className="selection-order">Предпросмотр без сохранения</p>}
-        <Breakdown value={state.summary}/>
         {state.plan && <Proposal plan={state.plan} time={time} busy={busy}
           move={(page, restart) => void send(editing ? 'preview' : 'plan', state, page, restart)}/>}
         {!state.plan && !state.settings?.rule && <p>{message('no_rule')}</p>}
