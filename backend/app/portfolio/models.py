@@ -1,0 +1,104 @@
+from datetime import datetime
+from decimal import Decimal
+
+from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy.orm import Mapped, mapped_column
+from app.market.models import Base, ExactDecimal
+
+
+class Position(Base):
+    __tablename__ = "portfolio_positions"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(36))
+    board: Mapped[str] = mapped_column(String(20))
+    exchange: Mapped[str] = mapped_column(String(30))
+    settlement: Mapped[str] = mapped_column(String(12))
+    instrument_type: Mapped[str] = mapped_column(String(40))
+    quantity: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    locked_buy: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    locked_sell: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    locked_buy_value: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    locked_sell_value: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    reported_average: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    source_time: Mapped[str | None] = mapped_column(String(40))
+
+
+class Cash(Base):
+    __tablename__ = "portfolio_cash"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    currency: Mapped[str] = mapped_column(String(12))
+    exchange: Mapped[str] = mapped_column(String(30))
+    settlement: Mapped[str] = mapped_column(String(12))
+    amount: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    locked: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    source_time: Mapped[str | None] = mapped_column(String(40))
+
+
+class Trade(Base):
+    __tablename__ = "portfolio_trades"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(36))
+    board: Mapped[str] = mapped_column(String(20))
+    side: Mapped[str] = mapped_column(String(12))
+    date: Mapped[str] = mapped_column(String(40), index=True)
+    quantity: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    price: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    price_currency: Mapped[str | None] = mapped_column(String(12))
+    settlement_currency: Mapped[str | None] = mapped_column(String(12))
+    accrued: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    volume: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+
+
+class Operation(Base):
+    __tablename__ = "portfolio_operations"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(40))
+    date: Mapped[str] = mapped_column(String(40), index=True)
+    currency: Mapped[str | None] = mapped_column(String(12))
+    amount: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    ticker: Mapped[str | None] = mapped_column(String(36))
+
+
+class Dataset(Base):
+    __tablename__ = "portfolio_datasets"
+    key: Mapped[str] = mapped_column(String(30), primary_key=True)
+    last_attempt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    coverage_start: Mapped[str | None] = mapped_column(String(40))
+    coverage_end: Mapped[str | None] = mapped_column(String(40))
+    result: Mapped[str] = mapped_column(String(24))
+    complete: Mapped[bool] = mapped_column(Boolean, default=False)
+    error: Mapped[str | None] = mapped_column(String(80))
+
+
+class Control(Base):
+    __tablename__ = "portfolio_control"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    state: Mapped[str] = mapped_column(String(20))
+    requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LocalAuth(Base):
+    __tablename__ = "portfolio_auth"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class LocalSession(Base):
+    __tablename__ = "portfolio_sessions"
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class ConfirmedCost(Base):
+    __tablename__ = "portfolio_confirmed_costs"
+    position_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    quantity: Mapped[Decimal] = mapped_column(ExactDecimal())
+    currency: Mapped[str] = mapped_column(String(12))
+    clean_cost: Mapped[Decimal] = mapped_column(ExactDecimal())
+    history_fingerprint: Mapped[str] = mapped_column(String(64))
+    confirmed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

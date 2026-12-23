@@ -13,6 +13,7 @@ from app.logging_config import get_logger
 from app.integrations.moex.client import MoexClient, MarketError, json_safe
 from app.integrations.moex.client import validate_instrument
 from app.market.service import MarketService
+from app.portfolio.api import portfolio_router
 
 
 logger = get_logger()
@@ -40,6 +41,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
 
     app = FastAPI(title="Investment App", version=settings.version, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
+    app.include_router(portfolio_router(database, settings))
 
     @app.middleware("http")
     async def request_log(request: Request, call_next):
@@ -76,7 +78,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @app.get("/api/info")
     def info():
         return {"name": "Investment App", "version": settings.version,
-                "stage": "M3", "environment": settings.environment,
+                "stage": "M4", "environment": settings.environment,
                 "trading_enabled": False}
 
     @app.get("/api/market/bonds/{secid}")

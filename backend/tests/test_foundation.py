@@ -77,7 +77,7 @@ def test_database_failure_does_not_leak_details(settings, database, monkeypatch)
 def test_public_info_and_trading_disabled(settings, database):
     with TestClient(create_app(settings, database)) as client:
         info = client.get("/api/info").json()
-        assert info["stage"] == "M3"
+        assert info["stage"] == "M4"
         assert info["trading_enabled"] is False
         assert set(info) == {"name", "version", "stage", "environment", "trading_enabled"}
         assert client.get("/docs").status_code == 404

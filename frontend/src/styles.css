@@ -30,3 +30,14 @@ footer { border-top: 1px solid var(--border); padding-top: 18px; font-size: 12px
 .market-panel dd { overflow-wrap: anywhere; min-width: 0; }
 .instrument-results { display: grid; gap: 5px; max-height: 260px; overflow: auto; margin-bottom: 12px; }
 .instrument-results button { text-align: left; }
+.portfolio-panel { margin-bottom: 24px; }
+.portfolio-panel h3 { margin: 24px 0 10px; font-size: 16px; }
+.table-scroll { overflow-x: auto; margin: 10px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; text-align: left; }
+th, td { padding: 10px 9px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th, td small { color: var(--muted); }
+td small { display: block; font-size: 11px; }
+.portfolio-panel summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+.portfolio-panel details code { display: block; margin-top: 8px; overflow-wrap: anywhere; }
+.portfolio-panel button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.portfolio-panel table { font-variant-numeric: tabular-nums; }
