@@ -25,11 +25,13 @@ class CorporateLimits(BaseModel):
     min_depth: int = Field(ge=1, le=MAX_LOTS)
     max_spread_pct: str = Field(pattern=r"^[0-9]{1,3}(\.[0-9]{1,8})?$")
     issuer_cap: str = Field(pattern=MONEY)
+    excluded_inns: list[str] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
     def check_limits(self):
         if (self.minimum_rating not in GRADES or Decimal(self.issuer_cap) <= 0 or
-                not 0 < Decimal(self.max_spread_pct) <= 200):
+                not 0 < Decimal(self.max_spread_pct) <= 200 or
+                any(not re.fullmatch(r"[0-9]{10}", inn) for inn in self.excluded_inns)):
             raise ValueError("invalid_limits")
         return self
 
@@ -69,7 +71,9 @@ def universe(session, today, horizon, held, fixed_type, limits, turnover):
     for issue in rows:
         stats = turnover.get((issue.secid, issue.isin))
         reason = None
-        if issue.secid in held or issue.isin in held:
+        if issue.issuer_inn in limits.excluded_inns:
+            reason = "issuer_excluded"
+        elif issue.secid in held or issue.isin in held:
             reason = "held"
         elif (not issue.issuer_name or not re.fullmatch(r"[0-9]{10}", issue.issuer_inn or "") or
               not re.fullmatch(r"RU[A-Z0-9]{9}[0-9]", issue.isin) or not day(issue.registry_maturity)):

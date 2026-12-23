@@ -5,13 +5,16 @@ export function gradeLabel(agency: string, grade: string) {
   return ({ acra: grade + '(RU)', expert: 'ru' + grade, ncr: grade + '.ru', nra: grade + '|ru|' })[agency];
 }
 export type CorporateInputs = {
-  agency: string; grade: string; turnover: string; depth: string; spread: string; cap: string;
+  agency: string; grade: string; turnover: string; depth: string; spread: string; cap: string; exclude?: string;
 };
 export const blankLimits: CorporateInputs = { agency: '', grade: '', turnover: '', depth: '', spread: '', cap: '' };
 
 function corporateLimits(input: CorporateInputs) {
   const money = (s: string) => s.trim().replace(/[ \u00a0\u202f]/g, '').replace(',', '.');
   const cap = money(input.cap), turnover = money(input.turnover), spread = input.spread.trim().replace(',', '.');
+  const excluded = [...new Set((input.exclude || '').split(/[,;\s]+/).filter(Boolean))];
+  if (excluded.length > 100 || excluded.some(inn => !/^\d{10}$/.test(inn)))
+    throw Error('Укажите до 100 ИНН эмитентов по 10 цифр, разделяя их запятой.');
   if (!Object.hasOwn(agencies, input.agency) || !grades.includes(input.grade))
     throw Error('Выберите агентство и минимальный рейтинг выпуска.');
   if (!/^\d{1,15}(\.\d{1,2})?$/.test(cap) || !/[1-9]/.test(cap)) throw Error('Укажите положительный лимит на эмитента.');
@@ -20,7 +23,18 @@ function corporateLimits(input: CorporateInputs) {
   if (!/^(?:\d{1,2}|1\d\d)(?:\.\d{1,8})?$|^200(?:\.0{1,8})?$/.test(spread) || !/[1-9]/.test(spread))
     throw Error('Укажите положительный спред до 200%.');
   return { agency: input.agency, minimum_rating: input.grade, min_turnover: turnover,
-    min_depth: Number(input.depth), max_spread_pct: spread, issuer_cap: cap };
+    min_depth: Number(input.depth), max_spread_pct: spread, issuer_cap: cap,
+    ...(excluded.length ? { excluded_inns: excluded } : {}) };
+}
+
+// Show an upper bound at the precision of the user's filter. A fraction above the limit stays visible.
+export function spreadLabel(value: string) {
+  const [whole, fraction = ''] = value.split('.');
+  const more = /[1-9]/.test(fraction.slice(8));
+  const units = BigInt(whole + fraction.padEnd(8, '0').slice(0, 8)) + (more ? 1n : 0n);
+  const digits = String(units).padStart(9, '0');
+  const tail = digits.slice(-8).replace(/0+$/, '');
+  return (more ? '< ' : '') + digits.slice(0, -8) + (tail ? ',' + tail : '') + '%';
 }
 
 export type SelectionInputs = {
@@ -52,6 +66,8 @@ const messages: Record<string, string> = {
   turnover: 'Оборот за день ниже порога.',
   issuer_unknown: 'По позициям нельзя надёжно оценить вложения в эмитента. Проверьте режимы расчётов, блокировки и котировки.',
   issuer_limit: 'На один лот не хватает лимита на эмитента.',
+  issuer_excluded: 'Эмитент исключён по вашему списку ИНН.',
+  rating_no_result: 'ЦБ вернул ошибку поиска по этому ISIN. Наличие рейтинга не установлено.',
   rating_missing: 'В базе ЦБ нет рейтинга выпуска от выбранного агентства.',
   rating_unavailable: 'База рейтингов ЦБ недоступна или формат ответа изменился.',
   rating_manual: 'ЦБ ограничил запросы. Автоматический поиск приостановлен на 15 минут.',

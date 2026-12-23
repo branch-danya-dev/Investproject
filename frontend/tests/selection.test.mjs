@@ -1,10 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { criteria, gradeLabel, reasonLabel, remainingSeconds } from '../.test-build/selection.js';
+import { criteria, gradeLabel, reasonLabel, remainingSeconds, spreadLabel } from '../.test-build/selection.js';
 
 const input = { budget: '12 345,67', minimum: '9,50', fee: '', maturity: '2030-01-01', goal: 'yield' };
 
 const limits = { agency: 'expert', grade: 'AA-', turnover: '1 000 000', cap: '50 000,01', spread: '0,125', depth: '3' };
+test('issuer exclusions preserve leading zeros and apply once per issuer', () => {
+  const corporate = { ...limits, exclude: '0123456789, 1234567890 0123456789' };
+  assert.deepEqual(criteria({ ...input, corporate }, 0).corporate.excluded_inns, ['0123456789', '1234567890']);
+  assert.throws(() => criteria({ ...input, corporate: { ...limits, exclude: 'bad' } }, 0));
+});
+
+test('spread display keeps differences across a one-hundredth threshold', () => {
+  assert.equal(spreadLabel('0.009937881'), '< 0,00993789%');
+  assert.equal(spreadLabel('0.01005176'), '0,01005176%');
+  assert.equal(spreadLabel('0.00000000001'), '< 0,00000001%');
+  assert.equal(spreadLabel('12.10000000'), '12,1%');
+});
+
 test('corporate comparison uses a single scale and exact monetary limits', () => {
   assert.deepEqual(criteria({ ...input, corporate: limits }, 0).corporate, {
     agency: 'expert', minimum_rating: 'AA-', min_turnover: '1000000', min_depth: 3,

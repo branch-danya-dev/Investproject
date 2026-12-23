@@ -298,5 +298,13 @@ def test_held_issue_of_same_inn_consumes_cap_and_ambiguous_values_block(db, corp
 
 def test_invalid_corporate_input_never_uses_defaults(api):
     for change in ({"issuer_cap": "0"}, {"minimum_rating": "ANY"}, {"min_depth": 1.1},
+                   {"excluded_inns": ["123"]}, {"excluded_inns": [1234567890]},
                    {"min_turnover": 1}, {"agency": "any"}, {"max_spread_pct": "0"}, {"auto_buy": True}):
         assert api.post(PATH, json={**INPUT, "corporate": {**LIMITS, **change}}).status_code == 422
+
+
+def test_issuer_exclusion_applies_to_all_issues_before_any_rating_request(corporate_market):
+    corporate_market.corporate.ratings.clear()
+    result = corporate_result(corporate_market, excluded_inns=[INN], min_turnover="0")
+    assert result["available"] == 0 and result["skipped"] == {"issuer_excluded": 2}
+    assert not result["matches"] and not corporate_market.pending

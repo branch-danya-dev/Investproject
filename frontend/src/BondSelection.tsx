@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { dateLabel } from './eventFormat';
 import { fixedAmount } from './portfolioFormat';
 import { formatted, rateLabel } from './bondScenario';
-import { agencies, blankLimits, criteria, gradeLabel, grades, reasonLabel, remainingSeconds,
+import { agencies, blankLimits, criteria, gradeLabel, grades, reasonLabel, remainingSeconds, spreadLabel,
   type CorporateInputs, type SelectionInputs } from './selection';
 
 type Credit = {
@@ -39,8 +39,8 @@ function CreditInfo({ data: c }: { data: Credit }) {
       <span className="muted"> · проверено в {clock(c.checked_at)} МСК</span></p>}
     <p>Оборот {fixedAmount(c.turnover)} · сделок {c.trades} · MOEX на {clock(c.turnover_at)} МСК</p>
     {c.bid && c.ask && c.spread_pct && <p>Спрос {formatted(c.bid)}% × {c.bid_size} лот. · предложение {formatted(c.ask)}% × {c.ask_size} лот.
-      {' · '}спред <b>{rateLabel(c.spread_pct)}</b></p>}
-    {c.exposure && c.cap && <p>У эмитента {fixedAmount(c.exposure)}
+      {' · '}спред <b>{spreadLabel(c.spread_pct)}</b></p>}
+    {c.exposure && c.cap && <p>Оценка облигаций эмитента {fixedAmount(c.exposure)}
       {c.after_lot && ' · с новым лотом ' + fixedAmount(c.after_lot)} · лимит {fixedAmount(c.cap)}</p>}
   </>;
 }
@@ -48,7 +48,7 @@ function CreditInfo({ data: c }: { data: Credit }) {
 function Option({ item }: { item: Match }) {
   return <article>
     <div className="panel-heading"><strong>{item.name}</strong><strong>{rateLabel(item.annual_pct)} годовых</strong></div>
-    <p className="muted">{item.isin} · {item.secid} · {item.board}</p>
+    <p className="muted">{item.isin}{item.isin !== item.secid && ' · ' + item.secid} · {item.board}</p>
     {item.corporate && <CreditInfo data={item.corporate}/>}
     <p>Один лот <b>{fixedAmount(item.total)}</b> · остаток {fixedAmount(item.remaining)}</p>
     <details>
@@ -172,6 +172,8 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
           onChange={e => changeLimit('spread', e.target.value)} /></label>
         <label>Лимит на эмитента, ₽<input inputMode="decimal" required value={corp.cap}
           onChange={e => changeLimit('cap', e.target.value)} /></label>
+        <label>Исключить эмитентов по ИНН<input placeholder="Необязательно, через запятую"
+          value={corp.exclude || ''} onChange={e => changeLimit('exclude', e.target.value)} /></label>
       </>}
       <button className="compare" type="submit" disabled={pending}>Сравнить выпуски</button>
     </form>

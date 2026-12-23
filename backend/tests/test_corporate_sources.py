@@ -74,6 +74,18 @@ def test_anonymous_public_form_only_sends_isin_and_form_fields():
         assert cbr.lookup(client, ISIN, INN, TODAY)["acra"]["level"] == "AA-"
 
 
+def test_opaque_search_failure_is_not_an_absent_or_withdrawn_rating():
+    def handle(request):
+        if request.method == "GET":
+            html = """<form name="prrForm"></form><script>{'bitrix_sessid':'%s'}</script>""" % ("a" * 32)
+            return httpx.Response(200, text=html)
+        return httpx.Response(200, json={"status": "error", "data": None,
+                                         "errors": [{"message": "Array", "code": 0, "customData": None}]})
+    with httpx.Client(base_url=cbr.BASE, transport=httpx.MockTransport(handle)) as client:
+        with pytest.raises(cbr.RatingError, match="rating_no_result"):
+            cbr.lookup(client, ISIN, INN, TODAY)
+
+
 def test_rate_limit_stops_entire_group_and_new_groups(monkeypatch):
     calls = []
 

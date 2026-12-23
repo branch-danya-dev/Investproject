@@ -85,6 +85,10 @@ def lookup(client, isin, inn, today):
             or len(response.content) > 1_000_000):
         raise RatingError("rating_unavailable")
     payload = response.json()
+    if (isinstance(payload, dict) and payload.get("status") == "error" and payload.get("data") is None
+            and payload.get("errors") == [{"message": "Array", "code": 0, "customData": None}]):
+        # Observed on individual ISINs. This does not establish that the issue is unrated.
+        raise RatingError("rating_no_result")
     if not isinstance(payload, dict) or payload.get("status") != "success" or payload.get("errors"):
         raise RatingError("rating_unavailable")
     return parse_ratings(payload.get("data"), isin, inn, today)
