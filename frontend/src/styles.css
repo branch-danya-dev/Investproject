@@ -56,6 +56,8 @@ td small { display: block; font-size: 11px; }
 .estimate-result dl { margin: 8px 0; }
 .estimate-result dl > div { padding: 9px 0; }
 .estimate-result p { overflow-wrap: anywhere; }
+.yield-summary details p { margin-top: 8px; font-size: 13px; }
+.yield-summary .estimate-total { margin-bottom: 6px; }
 .payment-plan, .account-payments { padding-top: 16px; margin-top: 20px; border-top: 1px solid var(--border); }
 .payment-plan h3, .account-payments h3 { margin: 4px 0 8px; }
 .payment-sums { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; margin: 12px 0; }

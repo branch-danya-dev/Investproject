@@ -90,6 +90,7 @@ def schedule(session, settings, identity, units, cutoff, at):
             if amount is not None:
                 totals[kind] = totals.get(kind, Decimal(0)) + amount
             result["events"].append(dict(date=row.event_date, kind=row.kind,
+                period_start=row.raw.get("STARTDATE") if row.kind == "coupon" else None,
                 record_date=record.isoformat() if record else None, reason=reason,
                 per_unit=None if reason else row.amount, amount=amount))
     for kind, total in totals.items():

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.bonds.books import TTL, ask_levels, request_book
 from app.bonds.math import MAX_LOTS, EstimateError, Terms, estimate
 from app.bonds.payments import MOSCOW, schedule
+from app.bonds.returns import maturity_return
 from app.integrations.moex.client import MarketError, validate_instrument
 from app.market.models import Instrument, Snapshot, SyncState
 from app.market.sync import aware, fresh, now, state_key
@@ -79,6 +80,8 @@ def evaluate(session, settings, identity, scenario, *, use_profile=False):
                       asks=ask_levels(book) if book else None)
     selected = result["selected"]
     result["payments"] = schedule(session, settings, identity, selected["units"], settlement, at) if selected else None
+    result["yield_to_maturity"] = maturity_return(
+        selected, result["payments"], settlement, terms.face, snap.maturity_date, snap.next_coupon)
     result.update(secid=inst.secid, board=inst.board, isin=inst.isin, source=scenario.source, fee_source=fee_source,
                   settlement_date=settlement.isoformat(), lot_size=terms.lot_size,
                   face=terms.face, accrued_per_unit=terms.accrued, tick=terms.tick,
