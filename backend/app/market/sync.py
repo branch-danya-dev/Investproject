@@ -73,8 +73,9 @@ def state_key(kind, secid=None, board=None):
 def needs_payment_refresh(session, secid, board):
     # Older M3 snapshots only have a combined flag, often caused by empty offers.
     schedule = session.get(SyncState, state_key("schedule", secid, board))
-    return bool(schedule and schedule.result == "incomplete" and
-                not session.get(SyncState, state_key("coupons", secid, board)))
+    return bool(schedule and schedule.result in ("success", "incomplete") and
+                (not session.get(SyncState, state_key("offers", secid, board)) or
+                 not session.get(SyncState, state_key("coupons", secid, board))))
 
 
 def quote_source_time(bond):
@@ -251,7 +252,8 @@ class Synchronizer:
                             if "spec" in due:
                                 for field in ("nominal", "nominal_on_settlement", "face_currency", "settlement_currency",
                                               "accrued_interest", "lot_size", "min_price_step", "coupon_percent",
-                                              "coupon_amount", "next_coupon", "maturity_date", "settlement_date"):
+                                              "coupon_amount", "next_coupon", "maturity_date", "settlement_date",
+                                              "offer_date"):
                                     setattr(snap, field, bond.get(field))
                                 record(session, keys["spec"])
                             if "quote" in due:
@@ -294,7 +296,7 @@ class Synchronizer:
                             session.add_all(rows)
                             record(session, keys["schedule"], incomplete=any(not r.rows for r in schedules.values()))
                             # Retained rows from old, now empty blocks are historical only.
-                            for block in ("coupons", "amortizations"):
+                            for block in EVENT_TABLES:
                                 record(session, state_key(block, secid, board), incomplete=not schedules[block].rows)
                     except (MarketError, SQLAlchemyError) as exc:
                         self._failure([keys["schedule"]], exc.code if isinstance(exc, MarketError) else "storage_error")

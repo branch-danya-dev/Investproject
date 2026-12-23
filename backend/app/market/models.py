@@ -67,6 +67,7 @@ class Snapshot(Base):
     coupon_amount: Mapped[Decimal | None] = mapped_column(ExactDecimal())
     next_coupon: Mapped[str | None] = mapped_column(String(10))
     maturity_date: Mapped[str | None] = mapped_column(String(10))
+    offer_date: Mapped[str | None] = mapped_column(String(10))
     source: Mapped[str] = mapped_column(String(40))
     source_time: Mapped[str | None] = mapped_column(String(40))
 

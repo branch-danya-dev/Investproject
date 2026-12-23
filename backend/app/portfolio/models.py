@@ -1,9 +1,17 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.market.models import Base, ExactDecimal
+
+
+class OfferCalendar(Base):
+    """Last checked selection of visible calendar rows, independent of account sync."""
+    __tablename__ = "bcs_offer_calendar"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    events: Mapped[list[dict]] = mapped_column(JSON)
 
 
 class Position(Base):
