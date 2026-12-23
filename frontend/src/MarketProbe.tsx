@@ -99,7 +99,7 @@ export function MarketProbe() {
         {q.incomplete ? ' · неполные данные' : ''}{q.result === 'failed' ? ' · ошибка обновления' : ''}
         {q.source_stale ? ' · время источника устарело' : ''}
         {q.source_time ? ' · время источника ' + q.source_time : ''}</p>)}
-      <BondCalculator key={path(card)} url={path(card)} tick={show(card.min_price_step)}
+      <BondCalculator key={path(card)} url={path(card).replace('/api/market/', '/api/portfolio/')} tick={show(card.min_price_step)}
         ready={card.quality.spec.fresh && !card.sync_pending} />
       <dl>{fields.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{show(card[key])}</dd></div>)}</dl>
       <h2>Расписание выплат</h2>

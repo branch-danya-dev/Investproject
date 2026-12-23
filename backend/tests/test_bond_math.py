@@ -14,7 +14,9 @@ from app.integrations.bcs.client import BrokerError
 from app.main import create_app
 from app.market.models import AskSnapshot, Base, Instrument, Issue, Snapshot, SyncState
 from app.market.sync import now
-from app.portfolio.models import Control
+from app.portfolio.auth import password_hash
+from app.portfolio.fees import refresh_account
+from app.portfolio.models import Control, FeeProfile, LocalAuth
 
 TERMS = Terms(D("700"), D("8"), 1, D("0.01"))
 KEY = ("SU26238RMFS4", "TQOB")
@@ -180,3 +182,111 @@ def test_no_implicit_broker_access_or_user_data(api, database):
     with Session(database) as s, s.begin():
         s.get(SyncState, "spec:" + ":".join(KEY)).last_success = now() - timedelta(days=1)
     assert api.post(URL, json=SCENARIO).json() == {"error": "stale_spec"}
+
+
+class AccountBroker:
+    def __init__(self):
+        self.identity = {"agreementId": "fake-contract", "account": "fake-account", "subAccountId": "fake-sub"}
+
+    def portfolio(self):
+        return [{**self.identity, "term": "T0"}, {**self.identity, "term": "T1"}]
+
+
+LOCAL = {"origin": ORIGIN, "x-portfolio-request": "1"}
+PROFILE = "/api/portfolio/fee-plan"
+MANUAL = dict(source="manual", lots=1, price_pct="100", budget="1416.00")
+
+
+@pytest.fixture
+def fee_api(database):
+    settings = Settings(database_url="sqlite://", market_auto_sync=False, portfolio_access="local")
+    with TestClient(create_app(settings, database), base_url=ORIGIN, headers=LOCAL) as client:
+        yield client
+
+
+def fee_profile(client):
+    response = client.get("/api/portfolio")
+    assert response.status_code == 200 and "fake-" not in response.text and "account_tag" not in response.text
+    return response.json()["fee_profile"]
+
+
+def test_automatic_purchase_fee_is_opt_in_and_manual_overrides_are_temporary(fee_api, database):
+    broker = AccountBroker()
+    refresh_account(database, broker)
+    profile = fee_profile(fee_api)
+    assert profile["plan"] is None
+    unknown = fee_api.post(URL, json=MANUAL).json()
+    assert unknown["selected"]["fee"] is None and unknown["maximum"] is None
+    choice = dict(revision=profile["revision"], plan="investor")
+    assert fee_api.post(PROFILE, json=choice).status_code == 200
+    assert fee_api.post(PROFILE, json=choice).status_code == 409
+    refresh_account(database, broker)
+    explicit = fee_api.post(URL, json={**MANUAL, "fee_pct": "0.1"}).json()
+    assert explicit["fee_source"] == "manual" and explicit["selected"]["fee"] == "0.71"
+    assert explicit["maximum"]["lots"] == 1
+    automatic = fee_api.post(URL, json=MANUAL).json()
+    assert automatic["fee_source"] == "bcs_investor" and automatic["fee_pct"] == "0"
+    assert automatic["selected"]["total"] == automatic["selected"]["gross"] == "708.00"
+    assert automatic["maximum"]["lots"] == 2 and automatic["execution_ready"] is False
+    assert fee_api.post(PROFILE, json={"revision": fee_profile(fee_api)["revision"], "plan": None}).is_success
+    assert fee_api.post(URL, json=MANUAL).json()["fee_pct"] is None
+
+
+def test_automatic_fee_on_book_requires_account_access(fee_api, database):
+    refresh_account(database, AccountBroker())
+    choice = dict(revision=fee_profile(fee_api)["revision"], plan="investor")
+    assert fee_api.post(PROFILE, json=choice, headers={"origin": "http://other.invalid"}).status_code == 403
+    assert fee_api.post(PROFILE, json={**choice, "plan": "trader"}).status_code == 422
+    assert fee_api.post(PROFILE, json=choice).is_success
+    book = {**SCENARIO, "fee_pct": None}
+    assert fee_api.post(URL, json=book).status_code == 202
+    process_book(database, Broker())
+    data = fee_api.post(URL, json=book).json()
+    assert data["fee_source"] == "bcs_investor" and data["selected"]["fee"] == "0.00"
+    for mode in ("local", "password"):
+        settings = Settings(database_url="sqlite://", market_auto_sync=False, portfolio_access=mode)
+        with TestClient(create_app(settings, database), base_url=ORIGIN, headers={"origin": ORIGIN}) as anonymous:
+            assert anonymous.post(PROFILE, json=choice).status_code == 401
+            result = anonymous.post(URL, json=book).json()
+            assert result["fee_source"] == "unknown" and result["fee_pct"] is None
+
+
+def test_fee_follows_password_session_without_widening_cookie_scope(database):
+    settings = Settings(database_url="sqlite://", market_auto_sync=False, portfolio_access="password")
+    refresh_account(database, AccountBroker())
+    with Session(database) as s, s.begin():
+        s.add(LocalAuth(id=1, password_hash=password_hash("test-only password"), failures=0))
+    path = URL.replace("/api/market/", "/api/portfolio/")
+    with TestClient(create_app(settings, database), base_url=ORIGIN, headers=LOCAL) as client:
+        assert client.post("/api/portfolio/login", json={"password": "test-only password"}).is_success
+        choice = dict(revision=fee_profile(client)["revision"], plan="investor")
+        assert client.post(PROFILE, json=choice).is_success
+        assert client.post(path, json=MANUAL).json()["fee_source"] == "bcs_investor"
+        assert client.post(URL, json=MANUAL).json()["fee_source"] == "unknown"
+        assert client.post("/api/portfolio/logout").is_success
+        assert client.post(path, json=MANUAL).json()["fee_source"] == "unknown"
+
+
+def test_fee_binding_suspends_on_outage_and_resets_on_account_change(fee_api, database):
+    broker = AccountBroker()
+    refresh_account(database, broker)
+    assert fee_api.post(PROFILE, json={"revision": fee_profile(fee_api)["revision"], "plan": "investor"}).is_success
+    revision = fee_profile(fee_api)["revision"]
+    with Session(database) as s, s.begin():
+        s.get(FeeProfile, 1).checked_at = now() - timedelta(days=1)
+    assert fee_api.post(URL, json=MANUAL).json()["fee_pct"] is None
+    class Unavailable:
+        def portfolio(self):
+            raise BrokerError("offline")
+    refresh_account(database, Unavailable())
+    assert fee_profile(fee_api) is None
+    refresh_account(database, broker)
+    assert fee_api.post(URL, json=MANUAL).json()["fee_pct"] == "0"
+    broker.identity["account"] = "different-account"
+    refresh_account(database, broker)
+    assert fee_profile(fee_api)["plan"] is None
+    assert fee_api.post(PROFILE, json=dict(revision=revision, plan="investor")).status_code == 409
+    assert fee_api.post(URL, json=MANUAL).json()["fee_source"] == "unknown"
+    broker.portfolio = lambda: [broker.identity, {**broker.identity, "subAccountId": "another"}]
+    refresh_account(database, broker)
+    assert fee_profile(fee_api) is None

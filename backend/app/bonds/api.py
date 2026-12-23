@@ -1,4 +1,4 @@
-"""Public-instrument calculator. Neither portfolio balances nor orders are accessed."""
+"""Public-instrument calculator. A signed-in user can apply a saved fee profile."""
 from datetime import date, timedelta, timezone
 from decimal import Decimal
 from typing import Literal
@@ -14,7 +14,8 @@ from app.bonds.math import MAX_LOTS, EstimateError, Terms, estimate
 from app.integrations.moex.client import MarketError, validate_instrument
 from app.market.models import Instrument, Snapshot, SyncState
 from app.market.sync import aware, fresh, now, state_key
-from app.portfolio.auth import local_origin
+from app.portfolio.auth import authenticated
+from app.portfolio.fees import purchase_fee
 
 MOSCOW = timezone(timedelta(hours=3))
 
@@ -28,7 +29,7 @@ class Scenario(BaseModel):
     budget: str | None = Field(default=None, pattern=r"^[0-9]{1,15}(\.[0-9]{1,2})?$")
 
 
-def evaluate(session, settings, identity, scenario):
+def evaluate(session, settings, identity, scenario, *, use_profile=False):
     at = now()
     inst = session.get(Instrument, identity, with_for_update=True)
     if inst is None:
@@ -67,12 +68,17 @@ def evaluate(session, settings, identity, scenario):
         book = request_book(session, identity, at)
         if book is None:
             return None
+    fee_pct, fee_source = None, "unknown"
+    if scenario.fee_pct is not None:
+        fee_pct, fee_source = Decimal(scenario.fee_pct), "manual"
+    elif use_profile:
+        fee_pct, fee_source = purchase_fee(session, settings, inst.board)
     result = estimate(terms, lots=scenario.lots,
                       price_pct=Decimal(scenario.price_pct) if scenario.price_pct is not None else None,
-                      fee_pct=Decimal(scenario.fee_pct) if scenario.fee_pct is not None else None,
+                      fee_pct=fee_pct,
                       budget=Decimal(scenario.budget) if scenario.budget is not None else None,
                       asks=ask_levels(book) if book else None)
-    result.update(secid=inst.secid, board=inst.board, isin=inst.isin, source=scenario.source,
+    result.update(secid=inst.secid, board=inst.board, isin=inst.isin, source=scenario.source, fee_source=fee_source,
                   settlement_date=settlement.isoformat(), lot_size=terms.lot_size,
                   face=terms.face, accrued_per_unit=terms.accrued, tick=terms.tick,
                   spec_at=aware(spec.last_success).isoformat(),
@@ -84,14 +90,17 @@ def evaluate(session, settings, identity, scenario):
 def estimate_router(engine, settings):
     router = APIRouter()
 
+    # Keep the session cookie scoped to /api/portfolio. Both routes can also
+    # return an anonymous estimate without access to the saved preference.
+    @router.post("/api/portfolio/instruments/{secid}/{board}/estimate")
     @router.post("/api/market/instruments/{secid}/{board}/estimate")
     def calculate(secid: str, board: str, scenario: Scenario, request: Request):
-        local_origin(request, write=True)
+        use_profile = authenticated(engine, request, settings.portfolio_access, write=True)
         identity = secid.upper(), board.upper()
         try:
             validate_instrument(*identity)
             with Session(engine) as session, session.begin():
-                data = evaluate(session, settings, identity, scenario)
+                data = evaluate(session, settings, identity, scenario, use_profile=use_profile)
         except MarketError:
             return JSONResponse({"error": "invalid_instrument"}, status_code=400)
         except EstimateError as exc:

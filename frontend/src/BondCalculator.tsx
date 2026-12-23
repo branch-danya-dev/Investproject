@@ -11,7 +11,7 @@ type Result = {
   limited_by: 'depth' | 'budget' | 'calculation_limit' | null; next_shortfall: string | null;
   source: 'manual' | 'bcs'; settlement_date: string; book_at: string | null;
   valid_seconds: number | null; lot_size: number; face: string; accrued_per_unit: string;
-  fee_pct: string | null;
+  fee_pct: string | null; fee_source: 'bcs_investor' | 'manual' | 'unknown';
 };
 
 const messages: Record<string, string> = {
@@ -49,7 +49,9 @@ function Breakdown({ result, expired }: { result: Result; expired: boolean }) {
         <div><dt>Стоимость без НКД</dt><dd>{rub(row.clean)}</dd></div>
         <div><dt>НКД</dt><dd>{rub(row.accrued)}</dd></div>
         {/[1-9]/.test(row.rounding) && <div><dt>Округление</dt><dd>{rub(row.rounding)}</dd></div>}
-        <div><dt>Комиссия по заданной ставке</dt><dd>{rub(row.fee)}</dd></div>
+        <div><dt>Брокерская комиссия {result.fee_source === 'bcs_investor' ? '· БКС «Инвестор»' :
+          result.fee_source === 'manual' ? '· вручную' : ''}
+          {result.fee_pct != null && ' · ' + formatted(result.fee_pct) + '%'}</dt><dd>{rub(row.fee)}</dd></div>
         {row.remaining != null && <div><dt>{row.remaining.startsWith('-') ? 'Не хватает' : 'Остаток бюджета'}</dt>
           <dd>{rub(row.remaining.replace(/^-/, ''))}</dd></div>}
       </dl>
@@ -64,7 +66,8 @@ function Breakdown({ result, expired }: { result: Result; expired: boolean }) {
         : result.limited_by === 'calculation_limit' ? 'Достигнут предел калькулятора.'
         : 'До следующего лота не хватает ' + rub(result.next_shortfall)}</p>
     </div>}
-    {result.fee_pct == null && <p>Комиссия не задана. Итог и максимум лотов недоступны.</p>}
+    {result.fee_pct == null && <p>Ставка неизвестна. Подтвердите тариф в портфеле или введите ставку для этого расчёта. Итог и максимум лотов недоступны.</p>}
+    {result.fee_source === 'bcs_investor' && <p className="muted">Ставка на покупку взята из сохранённого тарифа. Прочие возможные расходы не включены.</p>}
   </div>;
 }
 
@@ -75,7 +78,11 @@ export function BondCalculator({ url, tick, ready }: { url: string; tick: string
   const [busy, setBusy] = useState(false);
   const [expired, setExpired] = useState(false);
   const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    const reset = () => { request.current?.abort(); setResult(null); setBusy(false); setError(''); };
+    window.addEventListener('portfolio-fee-changed', reset);
+    return () => { request.current?.abort(); window.removeEventListener('portfolio-fee-changed', reset); };
+  }, []);
   useEffect(() => {
     if (result?.valid_seconds == null) return;
     const id = window.setTimeout(() => setExpired(true), result.valid_seconds * 1000);
@@ -98,7 +105,7 @@ export function BondCalculator({ url, tick, ready }: { url: string; tick: string
       const body = JSON.stringify(scenario(values));
       for (let attempt = 0; attempt < 18; attempt++) {
         const res = await fetch(url + '/estimate', { method: 'POST', mode: 'same-origin', cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' }, body, signal: ctl.signal });
+          headers: { 'Content-Type': 'application/json', 'X-Portfolio-Request': '1' }, body, signal: ctl.signal });
         const data = await res.json();
         if (ctl.signal.aborted) return;
         if (res.status === 202) {
@@ -132,10 +139,10 @@ export function BondCalculator({ url, tick, ready }: { url: string; tick: string
           onChange={e => edit({lots: e.target.value})} /></label>
         <label>Бюджет, ₽<input inputMode="decimal" maxLength={25} placeholder="Необязательно"
           value={values.budget} onChange={e => edit({budget: e.target.value})} /></label>
-        <label>Комиссия, %<input inputMode="decimal" maxLength={12} placeholder="Не задана"
+        <label>Комиссия, %<input inputMode="decimal" maxLength={12} placeholder="По тарифу"
           value={values.fee} onChange={e => edit({fee: e.target.value})} /></label>
       </div>
-      <p className="muted">Для расчёта максимума задайте бюджет и ставку от суммы с НКД. Ставка 0 означает отсутствие комиссии. Тариф БКС автоматически не определяется.</p>
+      <p className="muted">Пустое поле комиссии использует подтверждённый в портфеле тариф. Введённая ставка от суммы с НКД заменяет его только в этом расчёте.</p>
       <button disabled={busy || !ready}>{busy ? 'Идёт расчёт…' : result ? 'Пересчитать' : 'Рассчитать'}</button>
       {!ready && <p className="muted">Дождитесь загрузки или обновите характеристики выпуска.</p>}
     </form>

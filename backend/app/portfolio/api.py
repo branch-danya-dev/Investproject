@@ -1,14 +1,23 @@
 import json
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
 from app.integrations.moex.client import json_safe
 from app.portfolio import auth
+from app.portfolio.fees import confirm_plan
 from app.portfolio.sync import queue_sync
 from app.portfolio.view import portfolio_view, history_view
+
+
+class FeePreference(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    plan: Literal["investor"] | None
+    revision: str = Field(pattern=r"^[a-f0-9]{32}$")
 
 
 def portfolio_router(engine, settings):
@@ -66,6 +75,15 @@ def portfolio_router(engine, settings):
         if kind not in ("trades", "operations") or not 0 <= offset <= 1000000 or not 1 <= limit <= 100:
             raise HTTPException(400, "invalid_history_query")
         return response(history_view(engine, kind, offset, limit))
+
+    @router.post("/fee-plan")
+    def fee_plan(request: Request, choice: FeePreference):
+        auth.require_auth(engine, request, access, write=True)
+        try:
+            confirm_plan(engine, settings, choice.revision, choice.plan)
+        except ValueError:
+            raise HTTPException(409, "refresh_account") from None
+        return response({"saved": True})
 
     @router.post("/sync")
     def sync(request: Request):
