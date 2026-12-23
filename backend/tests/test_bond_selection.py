@@ -10,10 +10,11 @@ from sqlalchemy.pool import StaticPool
 
 from app.bonds.books import process_book
 from app.bonds.payments import MOSCOW
-from app.bonds.selection import BOARD, FIXED, rank
+from app.bonds.selection import BOARD, FIXED, Criteria, compare, rank
 from app.config import Settings
 from app.main import create_app
 from app.market.models import AskSnapshot, Base, Instrument, Issue, ScheduleEvent, Snapshot, SyncState
+from app.market.service import MarketService
 from app.market.sync import now, state_key
 from app.portfolio.models import Control, Dataset, FeeProfile, Position
 
@@ -37,7 +38,7 @@ def add_bond(s, symbol, years, price, **fields):
                    face_currency="SUR", settlement_currency="RUB", lot_size=1, min_price_step=D("0.01"),
                    accrued_interest=D("5"), settlement_date=start.isoformat(), maturity_date=end,
                    trading_status="T", last_price_pct=D("1"), next_coupon=end, source="MOEX"))
-    for kind in ("spec", "quote", "schedule", "coupons", "amortizations"):
+    for kind in ("spec", "quote", "schedule", "coupons", "amortizations", "offers"):
         s.add(SyncState(key=state_key(kind, symbol, BOARD), result="success", last_success=now(), source="MOEX"))
     for kind, amount in (("coupon", "100"), ("redemption", "1000")):
         s.add(ScheduleEvent(secid=symbol, board=BOARD, kind=kind, event_key=kind, event_date=end,
@@ -178,6 +179,22 @@ def test_pagination_by_maturity_before_ranking(api, db):
     data = api.post(PATH, json={**INPUT, "page": 1}).json()
     assert [r["secid"] for r in data["matches"]] == ["D"]
     assert api.post(PATH, json={**INPUT, "page": 2}).json()["error"] == "page_changed"
+
+
+def test_initial_registry_refresh_waits_and_resumes(db):
+    market = MarketService(db, Settings(database_url="sqlite://"))
+    try:
+        with Session(db) as session:
+            stamp = session.get(SyncState, "registry:TQOB")
+            stamp.last_success = None
+            market.pending.add("registry")
+            assert compare(session, market, Criteria(**INPUT))["pending"] == "registry"
+            market.pending.clear()
+            assert compare(session, market, Criteria(**INPUT))["error"] == "registry"
+            stamp.last_success = now()
+            assert len(compare(session, market, Criteria(**INPUT))["matches"]) == 2
+    finally:
+        market.close()
 
 
 def test_invalid_and_unauthorized_requests(db, api):

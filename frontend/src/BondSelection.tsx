@@ -86,10 +86,12 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
       try {
         const response = await request('/bond-selection', 'POST', input, controller.signal);
         if (controller.signal.aborted) return;
-        if ('pending' in response && Date.now() - started < 150000) {
+        if ('pending' in response && Date.now() - started < 360000) {
           const phase = response.pending === 'market' ? 'Загружаем графики MOEX' : 'Получаем стаканы БКС';
-          setStatus(phase + ' · осталось ' + response.waiting + ' из ' + response.count);
-          timer.current = window.setTimeout(() => void poll(input), 2000);
+          const loadingRegistry = response.pending === 'registry';
+          setStatus(loadingRegistry ? 'Обновляется реестр MOEX. Подбор продолжится автоматически, это может занять несколько минут.' :
+            phase + ' · осталось ' + response.waiting + ' из ' + response.count);
+          timer.current = window.setTimeout(() => void poll(input), loadingRegistry ? 5000 : 2000);
           return;
         }
         setPending(false);

@@ -141,6 +141,8 @@ def compare(session, market, criteria):
     registry = session.get(SyncState, state_key("registry", board=BOARD))
     if (not fresh(registry, settings.registry_ttl_seconds, at) or registry.result != "success"
             or registry.incomplete or aware(registry.last_success) > at):
+        if settings.market_auto_sync and market.registry_pending():
+            return dict(pending="registry", waiting=1, count=1)
         return dict(error="registry")
     held = active_positions(session, settings, at)
     if held is None:

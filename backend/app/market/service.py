@@ -135,3 +135,7 @@ class MarketService:
     def is_pending(self, secid, board):
         with self.guard:
             return f"{secid}:{board}" in self.pending
+
+    def registry_pending(self):
+        with self.guard:
+            return "registry" in self.pending
