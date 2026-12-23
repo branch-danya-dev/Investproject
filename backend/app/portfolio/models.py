@@ -80,6 +80,16 @@ class Control(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class FeeProfile(Base):
+    __tablename__ = "portfolio_fee_profile"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_tag: Mapped[str] = mapped_column(String(64))
+    revision: Mapped[str] = mapped_column(String(32))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plan: Mapped[str | None] = mapped_column(String(24))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class LocalAuth(Base):
     __tablename__ = "portfolio_auth"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

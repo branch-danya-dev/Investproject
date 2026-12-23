@@ -7,11 +7,13 @@ from time import sleep, monotonic
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from app.config import Settings
+from app.bonds.books import process_book
 from app.db import make_engine
 from app.integrations.bcs.client import BcsReadOnly
 from app.market.sync import Synchronizer, aware, now
 from app.market.models import Instrument
-from app.portfolio.models import Control, Position
+from app.portfolio.fees import refresh_account
+from app.portfolio.models import Control, FeeProfile, Position
 from app.portfolio.sync import PortfolioSync, worker_lock
 
 
@@ -28,7 +30,7 @@ def refresh_owned_market(engine, settings):
         sync.instrument(ticker, board)
 
 
-def tick(engine, settings, broker):
+def tick(engine, settings, broker, *, startup=False):
     with worker_lock(engine) as locked:
         if not locked: return False
         with Session(engine) as s, s.begin():
@@ -37,8 +39,12 @@ def tick(engine, settings, broker):
             due = not control.finished_at or aware(control.finished_at) + timedelta(
                 seconds=max(60, settings.portfolio_sync_seconds)) <= now()
             # A running state with no advisory lock belongs to a stopped worker.
-            if control.state not in ("queued", "running") and not due: return False
+            if not startup and control.state not in ("queued", "running") and not due: return False
             control.state = "running"
+            # A failed check (including a database error) must not reuse the previous account.
+            profile = s.get(FeeProfile, 1, with_for_update=True)
+            if profile:
+                profile.checked_at = None
         sync = PortfolioSync(engine, settings, lambda: nullcontext(broker))
         try:
             sync.run()
@@ -46,6 +52,8 @@ def tick(engine, settings, broker):
             # Never log broker payloads or exception text.
             sync.fail(("positions", "cash", "trades", "operations", "other_assets"), "worker_error")
         finally:
+            try: refresh_account(engine, broker)
+            except Exception: print("fee_account_check_failed", flush=True)
             with Session(engine) as s, s.begin():
                 control = s.get(Control, 1, with_for_update=True)
                 control.state, control.finished_at = "idle", now()
@@ -69,9 +77,14 @@ def main():
                 if control and control.state == "disabled":
                     control.state, control.finished_at = "idle", None
             next_market = 0
+            startup = True
             while True:
-                try: tick(engine, settings, broker)
+                try:
+                    tick(engine, settings, broker, startup=startup)
+                    startup = False
                 except Exception: print("portfolio_worker_retry", flush=True)
+                try: process_book(engine, broker)
+                except Exception: print("book_worker_retry", flush=True)
                 if settings.market_auto_sync and monotonic() >= next_market:
                     try: refresh_owned_market(engine, settings)
                     except Exception: print("portfolio_market_refresh_failed", flush=True)

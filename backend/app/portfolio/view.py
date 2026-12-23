@@ -9,6 +9,7 @@ from app.market.models import Instrument, Snapshot, SyncState
 from app.market.sync import fresh, state_key, now, aware
 from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, ConfirmedCost
 from app.portfolio.cost import history_fingerprint
+from app.portfolio.fees import profile_view
 
 
 def currency(value):
@@ -127,7 +128,7 @@ def portfolio_view(engine, settings):
                 for r in rows:
                     code = currency(r.currency)
                     coupons[code] = coupons.get(code, Decimal(0)) + r.amount
-        return dict(positions=positions, cash=balances, datasets=datasets,
+        return dict(positions=positions, cash=balances, datasets=datasets, fee_profile=profile_view(s, settings),
                     sync_state=control.state if control else "unknown",
                     last_sync=control.finished_at if control else None,
                     total=total, cash_total=cash_total, bonds_total=bonds_total, currency=total_currency,

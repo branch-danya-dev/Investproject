@@ -54,6 +54,8 @@ class Snapshot(Base):
     board: Mapped[str] = mapped_column(String(4), primary_key=True)
     nominal: Mapped[Decimal | None] = mapped_column(ExactDecimal())
     nominal_on_settlement: Mapped[Decimal | None] = mapped_column(ExactDecimal())
+    settlement_date: Mapped[str | None] = mapped_column(String(10))
+    trading_status: Mapped[str | None] = mapped_column(String(16))
     face_currency: Mapped[str | None] = mapped_column(String(12))
     settlement_currency: Mapped[str | None] = mapped_column(String(12))
     accrued_interest: Mapped[Decimal | None] = mapped_column(ExactDecimal())
@@ -67,6 +69,19 @@ class Snapshot(Base):
     maturity_date: Mapped[str | None] = mapped_column(String(10))
     source: Mapped[str] = mapped_column(String(40))
     source_time: Mapped[str | None] = mapped_column(String(40))
+
+
+class AskSnapshot(Base):
+    """One bounded public book per instrument. No budgets, credentials or account data."""
+    __tablename__ = "bond_ask_snapshots"
+    __table_args__ = (ForeignKeyConstraint(["secid", "board"], ["bond_instruments.secid", "bond_instruments.board"]),)
+    secid: Mapped[str] = mapped_column(String(36), primary_key=True)
+    board: Mapped[str] = mapped_column(String(4), primary_key=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    asks: Mapped[list | None] = mapped_column(JSON)
+    error: Mapped[str | None] = mapped_column(String(40))
 
 
 class ScheduleEvent(Base):

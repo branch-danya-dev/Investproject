@@ -9,7 +9,8 @@ type Position = { ticker: string; board: string; name: string | null; settlement
 type Cash = { currency: string; settlement: string; exchange: string; amount: Amount; locked: Amount };
 type Dataset = { result: string; complete: boolean; error: string | null; last_success: string | null;
   coverage_start: string | null; coverage_end: string | null };
-type PortfolioData = { positions: Position[]; cash: Cash[]; datasets: Record<string, Dataset>;
+type FeeProfile = { plan: 'investor' | null; revision: string; confirmed_at: string | null };
+type PortfolioData = { positions: Position[]; cash: Cash[]; datasets: Record<string, Dataset>; fee_profile: FeeProfile | null;
   sync_state: string; last_sync: string | null; total: Amount; cash_total: Amount; bonds_total: Amount;
   currency: string | null; cash_currency: string | null; bonds_currency: string | null;
   coupons: Record<string, string> | null; profit: Amount };
@@ -26,6 +27,7 @@ async function request(path: string, method = 'GET', body?: object) {
     headers: { 'X-Portfolio-Request': '1', ...(body && { 'Content-Type': 'application/json' }) },
     body: body ? JSON.stringify(body) : undefined });
   if (res.status === 401 && path !== '/login') throw new SignedOut('Сеанс завершён. Войдите снова.');
+  if (res.status === 409 && path === '/fee-plan') throw new Error('Данные счёта изменились. Дождитесь обновления портфеля и проверьте тариф ещё раз.');
   if (!res.ok) throw new Error(res.status === 401 ? 'Неверный локальный пароль.' :
     res.status === 429 ? 'Слишком много попыток. Повторите позже.' :
     res.status === 503 && path === '/login' ? 'Сначала задайте локальный пароль в терминале.' : 'Запрос не выполнен');
@@ -56,6 +58,7 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
   const [busy, setBusy] = useState(false);
   const clearPrivateData = useCallback(() => {
     setSignedIn(false); setData(null); setHistory(null); setOffset(0); setKind('operations');
+    window.dispatchEvent(new Event('portfolio-fee-changed'));
   }, []);
   const failed = useCallback((e: unknown) => {
     if (e instanceof SignedOut) clearPrivateData();
@@ -97,6 +100,15 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
       clearPrivateData(); setError('');
     } catch (e) { failed(e); }
   }
+  async function savePlan(profile: FeeProfile) {
+    setBusy(true); setError('');
+    try {
+      await request('/fee-plan', 'POST', { revision: profile.revision, plan: profile.plan ? null : 'investor' });
+      window.dispatchEvent(new Event('portfolio-fee-changed'));
+      await load();
+    } catch (e) { failed(e); }
+    finally { setBusy(false); }
+  }
   async function sync() {
     setBusy(true); setError('');
     try {
@@ -137,6 +149,19 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
         <div><dt>Полученные купоны</dt><dd>{data.coupons ? Object.entries(data.coupons).map(([c, v]) => amount(v, c)).join(' · ') : 'Недоступно'}</dd></div>
         <div><dt>Нереализованный результат без НКД и комиссий</dt><dd>{amount(data.profit, data.currency)}</dd></div>
       </dl>
+      <details className="fee-settings">
+        <summary>Комиссия за покупку · {data.fee_profile?.plan === 'investor' ? 'БКС «Инвестор», 0%' :
+          data.fee_profile ? 'тариф не подтверждён' : 'счёт не проверен'}</summary>
+        <p>Настройка действует только в калькуляторе. Условия обслуживания у брокера не меняются.</p>
+        {data.fee_profile ? <>
+          {data.fee_profile.plan ?
+            <p>Подтверждено в приложении {date(data.fee_profile.confirmed_at)}. Если вы сменили тариф в БКС, сбросьте настройку.</p> :
+            <p>Сверьте название в БКС в разделе «Профиль → Счета и тарифы». Для тарифа «Инвестор» применяется 0% за покупку рублёвых облигаций на бирже. Для других тарифов укажите ставку в калькуляторе.</p>}
+          <button disabled={busy} onClick={() => { if (data.fee_profile) void savePlan(data.fee_profile); }}>
+            {data.fee_profile.plan ? 'Сбросить настройку' : 'Подтверждаю тариф «Инвестор»'}
+          </button>
+        </> : <p>Дождитесь синхронизации или обновите портфель. Для привязки тарифа нужен один распознанный счёт.</p>}
+      </details>
       <h3>Денежные остатки</h3>
       <div className="table-scroll"><table><thead><tr><th>Валюта</th><th>Режим</th><th>Остаток</th><th>Заблокировано</th></tr></thead>
         <tbody>{data.cash.map((r, i) => <tr key={i}><td>{r.currency}</td><td>{r.exchange} / {r.settlement}</td>
