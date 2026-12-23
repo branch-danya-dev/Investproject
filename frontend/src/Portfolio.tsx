@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { amount, operationAmount, statusLabel } from './portfolioFormat';
+import { PortfolioPayments, type AccountPayments } from './Payments';
 
 type Amount = string | null;
 type Position = { ticker: string; board: string; name: string | null; settlement: string; exchange: string;
@@ -13,7 +14,7 @@ type FeeProfile = { plan: 'investor' | null; revision: string; confirmed_at: str
 type PortfolioData = { positions: Position[]; cash: Cash[]; datasets: Record<string, Dataset>; fee_profile: FeeProfile | null;
   sync_state: string; last_sync: string | null; total: Amount; cash_total: Amount; bonds_total: Amount;
   currency: string | null; cash_currency: string | null; bonds_currency: string | null;
-  coupons: Record<string, string> | null; profit: Amount };
+  coupons: Record<string, string> | null; profit: Amount; payments: AccountPayments };
 type History = { items: Record<string, string | null>[]; count: number };
 type Kind = 'operations' | 'trades';
 const names: Record<string, string> = { positions: 'Позиции', cash: 'Деньги', trades: 'Сделки', operations: 'Операции', other_assets: 'Прочие активы' };
@@ -179,6 +180,7 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
           <small>{r.quote_time ? date(r.quote_time) : 'Нет времени котировки'}</small>
           {!r.quote_fresh && <small>Котировка не подтверждена</small>}</td><td>{amount(r.accrued, r.currency)}</td>
           <td>{amount(r.acquisition_price, r.currency)}</td><td>{amount(r.profit, r.currency)}</td><td>{amount(r.share)}</td></tr>)}</tbody></table></div>}
+      {data.payments && <PortfolioPayments data={data.payments} />}
       <h3>Состояние данных</h3>
       {Object.entries(data.datasets).map(([key, v]) => <p className="muted" key={key}>
         {names[key] ?? key} · {statusLabel(v.result)} · {date(v.last_success)} {v.error && `· ${v.error}`}

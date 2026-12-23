@@ -96,6 +96,23 @@ def test_atomic_schedule_failure_and_decimal_persistence(setup):
         assert s.get(SyncState, f"schedule:{SEC}:{BOARD}").incomplete
 
 
+def test_missing_offers_and_legacy_schedule_refresh_are_independent_of_cash_payments(setup):
+    engine, _, sync, fake = setup
+    fake.offers = []
+    sync.registry()
+    sync.instrument(SEC, BOARD)
+    with Session(engine) as s, s.begin():
+        assert s.get(SyncState, f"schedule:{SEC}:{BOARD}").incomplete
+        assert s.get(SyncState, f"amortizations:{SEC}:{BOARD}").result == "success"
+        marker = s.get(SyncState, f"coupons:{SEC}:{BOARD}")
+        assert marker.result == "success"
+        s.delete(marker)  # Simulate the combined quality flag stored by older versions.
+    assert sync.instrument(SEC, BOARD) == "attempted"
+    assert sync.instrument(SEC, BOARD) == "cached"
+    with Session(engine) as s:
+        assert s.get(SyncState, f"coupons:{SEC}:{BOARD}").result == "success"
+
+
 def test_failure_retains_snapshot_and_staleness(setup):
     engine, settings, sync, fake = setup
     sync.registry()

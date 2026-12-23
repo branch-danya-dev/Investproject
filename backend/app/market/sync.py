@@ -70,6 +70,13 @@ def state_key(kind, secid=None, board=None):
     return f"{kind}:{secid}:{board}" if secid else f"{kind}:{board}" if board else kind
 
 
+def needs_payment_refresh(session, secid, board):
+    # Older M3 snapshots only have a combined flag, often caused by empty offers.
+    schedule = session.get(SyncState, state_key("schedule", secid, board))
+    return bool(schedule and schedule.result == "incomplete" and
+                not session.get(SyncState, state_key("coupons", secid, board)))
+
+
 def quote_source_time(bond):
     # ISS UPDATETIME is a Moscow wall-clock time, SYSTIME supplies the date.
     day, clock = bond.get("market_system_time"), bond.get("market_update_time")
@@ -217,6 +224,8 @@ class Synchronizer:
                 return "busy"
             with Session(self.engine) as session:
                 due = {kind for kind, key in keys.items() if self.due(session, key, kind, force)}
+                if needs_payment_refresh(session, secid, board):
+                    due.add("schedule")
                 exists = session.get(Instrument, (secid, board)) is not None
             if not due:
                 return "cached"
@@ -284,6 +293,9 @@ class Synchronizer:
                             session.execute(removal)
                             session.add_all(rows)
                             record(session, keys["schedule"], incomplete=any(not r.rows for r in schedules.values()))
+                            # Retained rows from old, now empty blocks are historical only.
+                            for block in ("coupons", "amortizations"):
+                                record(session, state_key(block, secid, board), incomplete=not schedules[block].rows)
                     except (MarketError, SQLAlchemyError) as exc:
                         self._failure([keys["schedule"]], exc.code if isinstance(exc, MarketError) else "storage_error")
         return "attempted"

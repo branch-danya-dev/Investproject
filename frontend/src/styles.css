@@ -49,11 +49,21 @@ td small { display: block; font-size: 11px; }
 .estimate form button { background: var(--accent); color: var(--panel); border-color: var(--accent); font-weight: 600; margin: 14px 0; }
 .estimate form button:hover:not(:disabled) { filter: brightness(1.12); }
 .estimate details { margin-bottom: 12px; }
-.estimate summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+.estimate summary, .issue-schedule summary { cursor: pointer; color: var(--accent); font-size: 14px; }
 .estimate-total, .estimate-max { padding: 14px; background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border-radius: 9px; margin: 12px 0; }
 .estimate-total { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .estimate-total strong { color: var(--accent); font-size: 21px; overflow-wrap: anywhere; }
 .estimate-result dl { margin: 8px 0; }
 .estimate-result dl > div { padding: 9px 0; }
 .estimate-result p { overflow-wrap: anywhere; }
+.payment-plan, .account-payments { padding-top: 16px; margin-top: 20px; border-top: 1px solid var(--border); }
+.payment-plan h3, .account-payments h3 { margin: 4px 0 8px; }
+.payment-sums { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 10px; margin: 12px 0; }
+.payment-sums > div { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); border-radius: 9px; padding: 12px; color: var(--muted); font-size: 13px; }
+.payment-sums strong { display: block; font-size: 18px; margin-top: 6px; color: var(--accent); overflow-wrap: anywhere; }
+.payment-sums > div + div strong { color: inherit; }
+.payment-plan details, .account-payments details { margin: 10px 0; }
+.payment-warning { color: var(--warn); font-size: 13px; }
+.payment-plan .table-scroll, .account-payments .table-scroll { max-height: 310px; }
+.payment-plan th, .account-payments th { position: sticky; top: 0; background: var(--panel); }
 @media (max-width: 520px) { .estimate .market-form { grid-template-columns: minmax(0, 1fr); } .estimate { padding: 12px; } }

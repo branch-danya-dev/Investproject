@@ -1,5 +1,5 @@
 """Public-instrument calculator. A signed-in user can apply a saved fee profile."""
-from datetime import date, timedelta, timezone
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 
@@ -11,13 +11,12 @@ from sqlalchemy.orm import Session
 
 from app.bonds.books import TTL, ask_levels, request_book
 from app.bonds.math import MAX_LOTS, EstimateError, Terms, estimate
+from app.bonds.payments import MOSCOW, schedule
 from app.integrations.moex.client import MarketError, validate_instrument
 from app.market.models import Instrument, Snapshot, SyncState
 from app.market.sync import aware, fresh, now, state_key
 from app.portfolio.auth import authenticated
 from app.portfolio.fees import purchase_fee
-
-MOSCOW = timezone(timedelta(hours=3))
 
 
 class Scenario(BaseModel):
@@ -78,6 +77,8 @@ def evaluate(session, settings, identity, scenario, *, use_profile=False):
                       fee_pct=fee_pct,
                       budget=Decimal(scenario.budget) if scenario.budget is not None else None,
                       asks=ask_levels(book) if book else None)
+    selected = result["selected"]
+    result["payments"] = schedule(session, settings, identity, selected["units"], settlement, at) if selected else None
     result.update(secid=inst.secid, board=inst.board, isin=inst.isin, source=scenario.source, fee_source=fee_source,
                   settlement_date=settlement.isoformat(), lot_size=terms.lot_size,
                   face=terms.face, accrued_per_unit=terms.accrued, tick=terms.tick,

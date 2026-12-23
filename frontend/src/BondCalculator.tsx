@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatted, scenario, type Inputs } from './bondScenario';
+import { ScheduledPayments, type Plan } from './Payments';
 
 type Cost = {
   lots: number; units: number; clean: string; accrued: string; rounding: string; gross: string;
@@ -12,6 +13,7 @@ type Result = {
   source: 'manual' | 'bcs'; settlement_date: string; book_at: string | null;
   valid_seconds: number | null; lot_size: number; face: string; accrued_per_unit: string;
   fee_pct: string | null; fee_source: 'bcs_investor' | 'manual' | 'unknown';
+  payments: Plan | null;
 };
 
 const messages: Record<string, string> = {
@@ -68,6 +70,7 @@ function Breakdown({ result, expired }: { result: Result; expired: boolean }) {
     </div>}
     {result.fee_pct == null && <p>Ставка неизвестна. Подтвердите тариф в портфеле или введите ставку для этого расчёта. Итог и максимум лотов недоступны.</p>}
     {result.fee_source === 'bcs_investor' && <p className="muted">Ставка на покупку взята из сохранённого тарифа. Прочие возможные расходы не включены.</p>}
+    {result.payments && <ScheduledPayments plan={result.payments} />}
   </div>;
 }
 
@@ -148,6 +151,7 @@ export function BondCalculator({ url, tick, ready }: { url: string; tick: string
     </form>
     {error && <p role="alert" className="market-error">{error}</p>}
     {result && <Breakdown result={result} expired={expired} />}
-    <p className="muted">Оценка по снимку цен. Заявка не создаётся. Деньги на счёте не резервируются.</p>
+    {!result && <p className="muted">После расчёта появится график выплат на выбранное количество бумаг.</p>}
+    <p className="muted">Заявка не создаётся. Деньги на счёте не резервируются.</p>
   </section>;
 }

@@ -10,6 +10,7 @@ from app.market.sync import fresh, state_key, now, aware
 from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, ConfirmedCost
 from app.portfolio.cost import history_fingerprint
 from app.portfolio.fees import profile_view
+from app.portfolio.payments import account_payments
 
 
 def currency(value):
@@ -118,22 +119,13 @@ def portfolio_view(engine, settings):
                     r["share"] = (r["clean_value"] + r["accrued"]) / total * Decimal(100)
             if positions and all(r["profit"] is not None for r in positions):
                 profit = sum((r["profit"] for r in positions), Decimal(0))
-        # Dividend is deliberately not treated as a coupon.
-        coupons = None
-        if datasets.get("operations", {}).get("result") == "success" and datasets["operations"]["complete"]:
-            rows = list(s.scalars(select(Operation).where(Operation.status == "Approved",
-                                                          Operation.kind.in_(("Coupon", "CouponPayment")))))
-            if rows and all(r.amount is not None and r.currency for r in rows):
-                coupons = {}
-                for r in rows:
-                    code = currency(r.currency)
-                    coupons[code] = coupons.get(code, Decimal(0)) + r.amount
+        payments, coupons = account_payments(s, settings, positions, datasets, control, now())
         return dict(positions=positions, cash=balances, datasets=datasets, fee_profile=profile_view(s, settings),
                     sync_state=control.state if control else "unknown",
                     last_sync=control.finished_at if control else None,
                     total=total, cash_total=cash_total, bonds_total=bonds_total, currency=total_currency,
                     cash_currency=cash_currency, bonds_currency=bonds_currency,
-                    coupons=coupons, profit=profit)
+                    coupons=coupons, payments=payments, profit=profit)
 
 
 def confirmed_flow(row):
