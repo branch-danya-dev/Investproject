@@ -3,6 +3,7 @@ import { amount, operationAmount, statusLabel } from './portfolioFormat';
 import { PortfolioPayments, type AccountPayments } from './Payments';
 import { PortfolioPerformance, type Performance } from './Performance';
 import { BondEvents } from './BondEvents';
+import { BondSelection } from './BondSelection';
 import type { BcsCalendar, CalendarData } from './eventFormat';
 
 type Amount = string | null;
@@ -27,8 +28,8 @@ const operationNames: Record<string, string> = { PayIn: 'Пополнение', 
 const date = (v: string | null) => v ? new Date(v).toLocaleString('ru-RU') : 'Нет данных';
 class SignedOut extends Error {}
 
-async function request(path: string, method = 'GET', body?: object) {
-  const res = await fetch('/api/portfolio' + path, { method, cache: 'no-store', mode: 'same-origin',
+async function request(path: string, method = 'GET', body?: object, signal?: AbortSignal) {
+  const res = await fetch('/api/portfolio' + path, { method, cache: 'no-store', mode: 'same-origin', signal,
     headers: { 'X-Portfolio-Request': '1', ...(body && { 'Content-Type': 'application/json' }) },
     body: body ? JSON.stringify(body) : undefined });
   if (res.status === 401 && path !== '/login') throw new SignedOut('Сеанс завершён. Войдите снова.');
@@ -154,6 +155,9 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
         <div><dt>Полученные купоны</dt><dd>{data.coupons ? Object.entries(data.coupons).map(([c, v]) => amount(v, c)).join(' · ') : 'Недоступно'}</dd></div>
         <div><dt>Нереализованный результат без НКД и комиссий</dt><dd>{amount(data.profit, data.currency)}</dd></div>
       </dl>
+      <BondSelection request={request} onFailure={failed} investor={data.fee_profile?.plan === 'investor'}
+        account={data.fee_profile?.revision ?? null}
+        revision={[data.last_sync, data.sync_state, data.fee_profile?.revision].join('/')} />
       {data.performance && <PortfolioPerformance data={data.performance} total={data.total} cash={data.cash_total} />}
       <BondEvents data={data.corporate_events} portfolio bcs={data.bcs_calendar} />
       <details className="fee-settings">

@@ -44,6 +44,12 @@ class Instrument(Base):
     isin: Mapped[str] = mapped_column(ForeignKey("bond_issues.isin"), index=True)
     name: Mapped[str] = mapped_column(Text)
     active: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    bond_type: Mapped[str | None] = mapped_column(Text)
+    registry_maturity: Mapped[str | None] = mapped_column(String(10))
+    registry_currency: Mapped[str | None] = mapped_column(String(12))
+    issuer_inn: Mapped[str | None] = mapped_column(String(10), index=True)
+    issuer_name: Mapped[str | None] = mapped_column(Text)
+    security_type: Mapped[str | None] = mapped_column(String(48))
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
@@ -82,6 +88,7 @@ class AskSnapshot(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     asks: Mapped[list | None] = mapped_column(JSON)
+    bids: Mapped[list | None] = mapped_column(JSON)
     error: Mapped[str | None] = mapped_column(String(40))
 
 

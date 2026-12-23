@@ -183,11 +183,14 @@ def test_registry_pagination_and_repeated_pages():
             rows = [[SEC, ISIN]] if start == 0 else []
             return httpx.Response(200, json={"securities": {"columns": ["SECID", "ISIN"], "data": rows}})
         board = "TQOB" if "/TQOB/" in path else "TQCB"
-        rows = [[SEC, ISIN, BOARD, "A"]] if board == BOARD else [[SEC, ISIN, board, "A"]]
-        return httpx.Response(200, json={"securities": {"columns": ["SECID", "ISIN", "BOARDID", "STATUS"], "data": rows}})
+        rows = [[SEC, ISIN, board, "A", "Fixed", "2030-01-03", "SUR"]]
+        columns = ["SECID", "ISIN", "BOARDID", "STATUS", "BONDTYPE", "MATDATE", "FACEUNIT"]
+        return httpx.Response(200, json={"securities": {"columns": columns, "data": rows}})
     with MoexClient(transport=httpx.MockTransport(handler)) as client:
         result = client.registry()
     assert calls == [0, 1] and len(result[BOARD][0]) == 1
+    entry = result[BOARD][0][0]
+    assert (entry["bond_type"], entry["registry_maturity"], entry["registry_currency"]) == ("Fixed", "2030-01-03", "SUR")
     def repeat(req):
         return httpx.Response(200, json={"securities": {"columns": ["SECID", "ISIN"], "data": [[SEC, ISIN]]}})
     with MoexClient(transport=httpx.MockTransport(repeat)) as client:

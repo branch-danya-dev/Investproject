@@ -36,7 +36,7 @@ def request_book(session, identity, at):
     if row.asks and recent(row.source_time, at) and recent(row.finished_at, at):
         return row
     row.requested_at = at
-    row.source_time = row.finished_at = row.error = row.asks = None
+    row.source_time = row.finished_at = row.error = row.asks = row.bids = None
     return None
 
 
@@ -56,6 +56,7 @@ def read_book(broker, row):
         raise EstimateError("invalid_book")
     # Discard every other upstream field. Decimal prices are preserved as strings.
     row.asks = [[str(level["price"]), level["quantity"]] for level in asks]
+    row.bids = [[str(level["price"]), level["quantity"]] for level in data["bids"]]
     row.source_time = timestamp
 
 

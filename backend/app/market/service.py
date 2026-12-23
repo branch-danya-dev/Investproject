@@ -6,6 +6,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.bonds.events import calendar
+from app.market.corporate import CorporateData
 from app.market.models import Instrument, Snapshot, ScheduleEvent, SyncState
 from app.market.sync import Synchronizer, aware, fresh, needs_payment_refresh, now, state_key
 from app.logging_config import get_logger
@@ -17,6 +18,7 @@ class MarketService:
         self.engine = engine
         self.settings = settings
         self.sync = Synchronizer(engine, settings)
+        self.corporate = CorporateData()
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="market-sync")
         self.guard = threading.Lock()
         self.pending = set()
@@ -135,3 +137,7 @@ class MarketService:
     def is_pending(self, secid, board):
         with self.guard:
             return f"{secid}:{board}" in self.pending
+
+    def registry_pending(self):
+        with self.guard:
+            return "registry" in self.pending
