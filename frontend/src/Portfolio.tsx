@@ -3,7 +3,7 @@ import { amount, operationAmount, statusLabel } from './portfolioFormat';
 import { PortfolioPayments, type AccountPayments } from './Payments';
 import { PortfolioPerformance, type Performance } from './Performance';
 import { BondEvents } from './BondEvents';
-import type { CalendarData } from './eventFormat';
+import type { BcsCalendar, CalendarData } from './eventFormat';
 
 type Amount = string | null;
 type Position = { ticker: string; board: string; name: string | null; settlement: string; exchange: string;
@@ -18,7 +18,7 @@ type PortfolioData = { positions: Position[]; cash: Cash[]; datasets: Record<str
   sync_state: string; last_sync: string | null; total: Amount; cash_total: Amount; bonds_total: Amount;
   currency: string | null; cash_currency: string | null; bonds_currency: string | null;
   coupons: Record<string, string> | null; profit: Amount; payments: AccountPayments; performance: Performance;
-  corporate_events: CalendarData | null };
+  corporate_events: CalendarData | null; bcs_calendar: BcsCalendar | null };
 type History = { items: Record<string, string | null>[]; count: number };
 type Kind = 'operations' | 'trades';
 const names: Record<string, string> = { positions: 'Позиции', cash: 'Деньги', trades: 'Сделки', operations: 'Операции', other_assets: 'Прочие активы' };
@@ -155,7 +155,7 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
         <div><dt>Нереализованный результат без НКД и комиссий</dt><dd>{amount(data.profit, data.currency)}</dd></div>
       </dl>
       {data.performance && <PortfolioPerformance data={data.performance} total={data.total} cash={data.cash_total} />}
-      <BondEvents data={data.corporate_events} portfolio />
+      <BondEvents data={data.corporate_events} portfolio bcs={data.bcs_calendar} />
       <details className="fee-settings">
         <summary>Комиссия за покупку · {data.fee_profile?.plan === 'investor' ? 'БКС «Инвестор», 0%' :
           data.fee_profile ? 'тариф не подтверждён' : 'счёт не проверен'}</summary>

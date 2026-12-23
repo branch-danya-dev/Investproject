@@ -11,6 +11,7 @@ from app.market.sync import fresh, state_key, now, aware
 from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, ConfirmedCost
 from app.portfolio.cost import history_fingerprint
 from app.portfolio.fees import current_profile, profile_view
+from app.portfolio.offer_calendar import calendar_view
 from app.portfolio.payments import account_payments
 from app.portfolio.performance import confirmed_flow, performance, rounded
 
@@ -138,13 +139,14 @@ def portfolio_view(engine, settings):
         at = now()
         payments, coupons = account_payments(s, settings, positions, datasets, control, at)
         events = portfolio_calendar(s, settings, positions, datasets, control, at)
+        bcs_calendar = calendar_view(s, at, events)
         return dict(positions=positions, cash=balances, datasets=datasets, fee_profile=profile_view(s, settings),
                     sync_state=control.state if control else "unknown",
                     last_sync=control.finished_at if control else None,
                     total=total, cash_total=cash_total, bonds_total=bonds_total, currency=total_currency,
                     cash_currency=cash_currency, bonds_currency=bonds_currency,
                     coupons=coupons, payments=payments, profit=profit, performance=actual,
-                    corporate_events=events)
+                    corporate_events=events, bcs_calendar=bcs_calendar)
 
 
 def history_view(engine, kind, offset, limit):

@@ -127,6 +127,10 @@ def collect(session, settings, issue, at, today):
     return items, sorted(warnings)
 
 
+def event_order(item):
+    return not item["reminder"], item["next_date"], item["date"], item["secid"], item["kind"]
+
+
 def calendar(session, settings, keys, at):
     today = at.astimezone(MOSCOW).date()
     items, notices = [], []
@@ -139,7 +143,7 @@ def calendar(session, settings, keys, at):
             items.extend(rows)
         if warnings:
             notices.append(dict(secid=key[0], board=key[1], codes=warnings))
-    items.sort(key=lambda e: (not e["reminder"], e["next_date"], e["date"], e["secid"], e["kind"]))
+    items.sort(key=event_order)
     return dict(as_of=today.isoformat(), reminder_days=REMINDER_DAYS, events=items, notices=notices)
 
 

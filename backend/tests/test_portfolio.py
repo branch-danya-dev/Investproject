@@ -15,7 +15,7 @@ from app.main import create_app
 from app.market.models import Base, Instrument, Issue, Snapshot, SyncState
 from app.portfolio.auth import password_hash, verify_password
 from app.portfolio.cost import confirm_cost
-from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, LocalAuth
+from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, LocalAuth, OfferCalendar
 from app.portfolio.sync import PortfolioSync, positions, cash, queue_sync
 from app.portfolio.view import portfolio_view, history_view
 
@@ -148,6 +148,19 @@ def test_local_access_requires_explicit_server_setting(monkeypatch):
     monkeypatch.setenv("APP_PORTFOLIO_ACCESS", "unknown")
     with pytest.raises(ValidationError):
         Settings()
+
+
+def test_offer_calendar_is_only_returned_with_private_access(db, settings):
+    with Session(db) as session, session.begin():
+        session.add(OfferCalendar(id=1, checked_at=datetime.now(timezone.utc), events=[{"isin": "XX0000000002"}]))
+    local = settings.model_copy(update={"portfolio_access": "local"})
+    with TestClient(create_app(local, db), base_url="http://127.0.0.1:8080") as c:
+        assert c.get("/api/portfolio").status_code == 401
+        ui = {"x-portfolio-request": "1", "sec-fetch-site": "same-origin"}
+        res = c.get("/api/portfolio", headers=ui)
+        assert res.headers["cache-control"] == "no-store"
+        assert res.json()["bcs_calendar"]["events"] == [{"isin": "XX0000000002"}]
+        assert "XX0000000002" not in c.get("/api/market/instruments").text
 
 
 def test_local_access_without_password_or_session(db, settings):

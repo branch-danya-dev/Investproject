@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dateLabel, remaining, windowLabel, windowText } from '../.test-build/eventFormat.js';
+import { comparisons, dateLabel, milestone, remaining, windowLabel, windowText } from '../.test-build/eventFormat.js';
+
+test('broker collection and MOEX calendar keep their own labels', () => {
+  const entry = { kind: 'offer', window_status: 'open', next_date: '2027-01-04',
+    window_end: '2027-01-08', bcs_window: { end: '2027-01-04' } };
+  assert.equal(milestone(entry), 'Конец сбора БКС');
+  assert.equal(milestone({ ...entry, bcs_window: { end: '2027-01-09' }, next_date: entry.window_end }), 'Конец окна MOEX');
+  assert.equal(milestone({ ...entry, kind: 'redemption' }), '');
+  assert.match(comparisons.missing, /Нет такой даты/);
+  assert.match(comparisons.earlier, /БКС/);
+});
 
 test('calendar uses server dates without local timezone shifts', () => {
   assert.equal(dateLabel('2027-01-01'), '01.01.2027');

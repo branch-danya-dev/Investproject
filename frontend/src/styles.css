@@ -87,6 +87,11 @@ td small { display: block; font-size: 11px; }
 .bond-event dl > div { padding: 6px 0; }
 .bond-event dt, .bond-event dd { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
 .bond-events summary { color: var(--accent); cursor: pointer; font-size: 14px; }
+.bond-events a { color: var(--accent); text-underline-offset: 3px; }
+.bcs-collection { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 12px; font-size: 14px; }
+.bcs-collection details { margin-top: 8px; }
+.bcs-collection .table-scroll { max-height: 340px; }
+.bcs-collection td:last-child { white-space: normal; min-width: 115px; }
 .payment-plan .table-scroll, .account-payments .table-scroll { max-height: 310px; }
 .payment-plan th, .account-payments th { position: sticky; top: 0; background: var(--panel); }
 @media (max-width: 520px) { .estimate .market-form { grid-template-columns: minmax(0, 1fr); } .estimate { padding: 12px; } }
