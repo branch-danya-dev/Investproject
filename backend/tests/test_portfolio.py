@@ -4,6 +4,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -123,6 +124,9 @@ def test_authentication_and_csrf(db, settings):
         s.add(LocalAuth(id=1, password_hash=encoded, failures=0))
     with TestClient(create_app(settings, db), base_url="http://localhost:8080") as c:
         assert c.get("/api/portfolio").status_code == 401
+        ui = {"x-portfolio-request": "1"}
+        assert c.get("/api/portfolio/session", headers=ui).json() == {"access": "password", "authenticated": False}
+        assert c.get("/api/portfolio", headers=ui).status_code == 401
         assert c.get("/api/portfolio/session", headers={"host": "evil.example"}).status_code == 403
         assert c.post("/api/portfolio/login", json={"password": "long local password"}).status_code == 403
         origin = {"origin": "http://localhost:8080"}
@@ -134,6 +138,55 @@ def test_authentication_and_csrf(db, settings):
         assert not queue_sync(db)
         assert c.post("/api/portfolio/logout", headers=origin).status_code == 200
         assert c.get("/api/portfolio").status_code == 401
+
+
+def test_local_access_requires_explicit_server_setting(monkeypatch):
+    monkeypatch.delenv("APP_PORTFOLIO_ACCESS", raising=False)
+    assert Settings().portfolio_access == "password"
+    monkeypatch.setenv("APP_PORTFOLIO_ACCESS", "local")
+    assert Settings().portfolio_access == "local"
+    monkeypatch.setenv("APP_PORTFOLIO_ACCESS", "unknown")
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_local_access_without_password_or_session(db, settings):
+    base = "http://127.0.0.1:8080"
+    local = settings.model_copy(update={"portfolio_access": "local"})
+    ui = {"x-portfolio-request": "1", "sec-fetch-site": "same-origin"}
+    write = {**ui, "origin": base}
+    with TestClient(create_app(local, db), base_url=base) as c:
+        assert c.get("/api/portfolio/session", headers=ui).json() == {"access": "local", "authenticated": True}
+        for path in ("/api/portfolio", "/api/portfolio/history"):
+            assert c.get(path).status_code == 401
+            result = c.get(path, headers=ui)
+            assert result.status_code == 200 and result.headers["cache-control"] == "no-store"
+        assert c.post("/api/portfolio/login", headers=write).status_code == 403
+        assert c.post("/api/portfolio/logout", headers=write).status_code == 403
+        assert c.post("/api/portfolio/sync", headers=ui).status_code == 403
+        assert c.post("/api/portfolio/sync", headers={"origin": base}).status_code == 401
+        assert c.post("/api/portfolio/sync", headers=write).json()["queued"]
+        assert not c.cookies
+    with TestClient(create_app(settings, db), base_url=base) as c:
+        assert c.get("/api/portfolio/history", headers=ui).status_code == 401
+        assert c.post("/api/portfolio/sync", headers=write).status_code == 401
+
+
+def test_local_access_blocks_other_origins(db, settings):
+    local = settings.model_copy(update={"portfolio_access": "local"})
+    with TestClient(create_app(local, db), base_url="http://localhost:8080") as c:
+        for header in ({"host": "evil.example"}, {"host": "localhost:8080/other"},
+                       {"host": "127.0.0.1:65536"}, {"origin": "http://localhost:9999"},
+                       {"origin": "null"}, {"origin": "https://evil.example"},
+                       {"sec-fetch-site": "cross-site"}, {"sec-fetch-site": "same-site"}):
+            headers = {"x-portfolio-request": "1", "origin": "http://localhost:8080", **header}
+            assert c.get("/api/portfolio", headers=headers).status_code == 403
+            assert c.get("/api/portfolio/history", headers=headers).status_code == 403
+            assert c.post("/api/portfolio/sync", headers=headers).status_code == 403
+        preflight = c.options("/api/portfolio", headers={"origin": "https://evil.example",
+                              "access-control-request-method": "GET",
+                              "access-control-request-headers": "x-portfolio-request"})
+        assert "access-control-allow-origin" not in preflight.headers
 
 
 def test_failed_passwords_lock_account(db, settings):

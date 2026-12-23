@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import URL, make_url
@@ -18,6 +20,7 @@ class Settings(BaseSettings):
     market_auto_sync: bool = True
     portfolio_history_start: str = "2026-01-26T00:00:00"
     portfolio_sync_seconds: int = 900
+    portfolio_access: Literal["password", "local"] = "password"
     portfolio_session_seconds: int = 28800
     db_host: str = "db"
     db_port: int = 5432

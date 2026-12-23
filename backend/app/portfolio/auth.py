@@ -1,8 +1,8 @@
 import hashlib
 import hmac
+import re
 import secrets
 from datetime import timedelta
-from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 from sqlalchemy import delete
@@ -13,6 +13,7 @@ from app.portfolio.models import LocalAuth, LocalSession
 
 COOKIE = "portfolio_session"
 ITERATIONS = 600_000
+LOOPBACK = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::([1-9][0-9]{0,4}))?")
 
 
 def password_hash(password):
@@ -34,24 +35,27 @@ def verify_password(password, encoded):
 
 
 def local_origin(request: Request, *, write=False):
-    try:
-        host = urlsplit("//" + request.headers.get("host", ""))
-        if host.hostname not in ("localhost", "127.0.0.1", "::1") or host.username or host.password:
-            raise ValueError()
-        if write:
-            origin = urlsplit(request.headers.get("origin", ""))
-            if origin.scheme != "http" or origin.netloc.lower() != host.netloc.lower() or origin.path:
-                raise ValueError()
-    except ValueError:
-        raise HTTPException(403, "local_origin_required") from None
+    host = request.headers.get("host", "").lower()
+    match = LOOPBACK.fullmatch(host)
+    if not match or (match[1] and int(match[1]) > 65535):
+        raise HTTPException(403, "local_origin_required")
+    origin = request.headers.get("origin")
+    if (write or origin is not None) and origin != "http://" + host:
+        raise HTTPException(403, "local_origin_required")
+    if request.headers.get("sec-fetch-site", "same-origin") != "same-origin":
+        raise HTTPException(403, "local_origin_required")
 
 
 def token_digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def authenticated(engine, request):
-    local_origin(request)
+def authenticated(engine, request, access, *, write=False):
+    local_origin(request, write=write)
+    if access == "local":
+        # A browser must preflight cross-origin requests with this header.
+        # Local processes are trusted in this mode. This is not a secret.
+        return request.headers.get("x-portfolio-request") == "1"
     token = request.cookies.get(COOKIE, "")
     if len(token) != 64: return False
     with Session(engine) as s:
@@ -59,9 +63,8 @@ def authenticated(engine, request):
         return bool(row and aware(row.expires_at) > now())
 
 
-def require_auth(engine, request, *, write=False):
-    local_origin(request, write=write)
-    if not authenticated(engine, request):
+def require_auth(engine, request, access, *, write=False):
+    if not authenticated(engine, request, access, write=write):
         raise HTTPException(401, "authentication_required")
 
 

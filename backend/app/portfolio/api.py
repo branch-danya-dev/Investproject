@@ -13,17 +13,20 @@ from app.portfolio.view import portfolio_view, history_view
 
 def portfolio_router(engine, settings):
     router = APIRouter(prefix="/api/portfolio")
+    access = settings.portfolio_access
 
     def response(data, status=200):
         return JSONResponse(status_code=status, content=jsonable_encoder(json_safe(data)))
 
     @router.get("/session")
     def session(request: Request):
-        return {"authenticated": auth.authenticated(engine, request)}
+        return {"authenticated": auth.authenticated(engine, request, access), "access": access}
 
     @router.post("/login")
     async def login(request: Request):
         auth.local_origin(request, write=True)
+        if access != "password":
+            raise HTTPException(403, "password_login_disabled")
         body = bytearray()
         async for part in request.stream():
             body.extend(part)
@@ -44,7 +47,9 @@ def portfolio_router(engine, settings):
 
     @router.post("/logout")
     def logout(request: Request):
-        auth.require_auth(engine, request, write=True)
+        auth.require_auth(engine, request, access, write=True)
+        if access != "password":
+            raise HTTPException(403, "password_login_disabled")
         auth.logout(engine, request)
         result = response({"authenticated": False})
         result.delete_cookie(auth.COOKIE, path="/api/portfolio", httponly=True, samesite="strict")
@@ -52,19 +57,19 @@ def portfolio_router(engine, settings):
 
     @router.get("")
     def portfolio(request: Request):
-        auth.require_auth(engine, request)
+        auth.require_auth(engine, request, access)
         return response(portfolio_view(engine, settings))
 
     @router.get("/history")
     def history(request: Request, kind: str = "operations", offset: int = 0, limit: int = 50):
-        auth.require_auth(engine, request)
+        auth.require_auth(engine, request, access)
         if kind not in ("trades", "operations") or not 0 <= offset <= 1000000 or not 1 <= limit <= 100:
             raise HTTPException(400, "invalid_history_query")
         return response(history_view(engine, kind, offset, limit))
 
     @router.post("/sync")
     def sync(request: Request):
-        auth.require_auth(engine, request, write=True)
+        auth.require_auth(engine, request, access, write=True)
         return response({"queued": queue_sync(engine)}, 202)
 
     return router

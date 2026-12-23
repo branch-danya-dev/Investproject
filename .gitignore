@@ -1,6 +1,7 @@
 .env
 .env.*
 !.env.example
+/compose.override.yaml
 __pycache__/
 *.py[cod]
 .pytest_cache/

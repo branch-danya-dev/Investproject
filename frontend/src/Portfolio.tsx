@@ -22,8 +22,8 @@ const date = (v: string | null) => v ? new Date(v).toLocaleString('ru-RU') : 'Н
 class SignedOut extends Error {}
 
 async function request(path: string, method = 'GET', body?: object) {
-  const res = await fetch('/api/portfolio' + path, { method, cache: 'no-store',
-    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+  const res = await fetch('/api/portfolio' + path, { method, cache: 'no-store', mode: 'same-origin',
+    headers: { 'X-Portfolio-Request': '1', ...(body && { 'Content-Type': 'application/json' }) },
     body: body ? JSON.stringify(body) : undefined });
   if (res.status === 401 && path !== '/login') throw new SignedOut('Сеанс завершён. Войдите снова.');
   if (!res.ok) throw new Error(res.status === 401 ? 'Неверный локальный пароль.' :
@@ -33,8 +33,21 @@ async function request(path: string, method = 'GET', body?: object) {
 }
 
 export function Portfolio() {
+  const [hidden, setHidden] = useState(false);
+  if (hidden) return <section className="panel portfolio-panel" aria-labelledby="portfolio-heading">
+    <div className="panel-heading">
+      <h2 id="portfolio-heading">Портфель</h2>
+      <button onClick={() => setHidden(false)}>Показать портфель</button>
+    </div>
+  </section>;
+  return <PortfolioPanel onHide={() => setHidden(true)} />;
+}
+
+function PortfolioPanel({ onHide }: { onHide: () => void }) {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [local, setLocal] = useState(false);
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [data, setData] = useState<PortfolioData | null>(null);
   const [error, setError] = useState('');
   const [kind, setKind] = useState<Kind>('operations');
@@ -54,8 +67,9 @@ export function Portfolio() {
   }, [failed]);
   useEffect(() => {
     let active = true;
-    request('/session').then(v => { if (active) setSignedIn(v.authenticated); })
-      .catch(() => { if (active) { setSignedIn(false); setError('Нет связи с приложением'); } });
+    request('/session').then(v => {
+      if (active) { setLocal(v.access === 'local'); setSignedIn(v.authenticated); }
+    }).catch(() => { if (active) setError('Нет связи с приложением. Обновите страницу.'); });
     return () => { active = false; };
   }, []);
   useEffect(() => {
@@ -75,7 +89,7 @@ export function Portfolio() {
     e.preventDefault(); setBusy(true); setError('');
     try { await request('/login', 'POST', { password }); setSignedIn(true); }
     catch (e) { setError((e as Error).message); }
-    finally { setPassword(''); setBusy(false); }
+    finally { setPassword(''); setShowPassword(false); setBusy(false); }
   }
   async function logout() {
     try {
@@ -93,14 +107,19 @@ export function Portfolio() {
     finally { setBusy(false); }
   }
   return <section className="panel portfolio-panel" aria-labelledby="portfolio-heading">
-    <div className="panel-heading"><div><span className="eyebrow">ЛИЧНЫЕ ДАННЫЕ</span>
+    <div className="panel-heading"><div><span className="eyebrow">{local ? 'БЕЗ ПАРОЛЯ НА ЭТОМ ПК' : 'ЛИЧНЫЕ ДАННЫЕ'}</span>
       <h2 id="portfolio-heading">Портфель</h2></div>
-      {signedIn && <button onClick={() => void logout()}>Выйти</button>}</div>
+      {signedIn && (local ? <button onClick={onHide}>Скрыть портфель</button> :
+        <button onClick={() => void logout()}>Выйти</button>)}</div>
     {error && <p className="market-error" role="alert">{error}</p>}
-    {signedIn === null ? <p>Проверка входа…</p> : !signedIn ?
+    {signedIn === null ? !error && <p>Проверка входа…</p> : !signedIn && local ?
+      <p>Не удалось открыть портфель. Обновите страницу.</p> : !signedIn ?
       <><form className="market-form" onSubmit={login}>
-        <label>Локальный пароль<input type="password" autoComplete="current-password" value={password}
+        <label>Локальный пароль<input type={showPassword ? 'text' : 'password'} autoComplete="current-password" value={password}
           maxLength={256} required onChange={e => setPassword(e.target.value)} /></label>
+        <button type="button" onClick={() => setShowPassword(v => !v)}>
+          {showPassword ? 'Скрыть пароль' : 'Показать пароль'}
+        </button>
         <button disabled={busy}>Войти</button>
       </form>
       <details><summary>Первый вход</summary>
