@@ -22,7 +22,7 @@ from app.portfolio.auth import require_auth
 from app.portfolio.fees import current_profile, purchase_fee
 from app.portfolio.models import Control, Dataset, Position
 
-# One request every five seconds in the broker worker, 30 seconds of book validity.
+# Keep the independent M8 scenario comparison compact. M9 ranks a larger window.
 GROUP = 3
 BOARD = "TQOB"
 FIXED = "Облигация с фиксированным (известным) купоном"
@@ -154,7 +154,7 @@ def rank(rows, goal):
     return sorted(rows, key=priority)
 
 
-def run_comparison(session, market, scenarios, page, account_revision=None, *, pricing=None):
+def run_comparison(session, market, scenarios, page, account_revision=None, *, pricing=None, size=GROUP):
     """Build a union before pagination, then read each book and payment schedule only once."""
     settings, at = market.settings, now()
     today = at.astimezone(MOSCOW).date()
@@ -195,10 +195,10 @@ def run_comparison(session, market, scenarios, page, account_revision=None, *, p
         eligible, skipped = corporate.universe(session, today, horizon, held, FIXED, scenarios, turnover)
     else:
         eligible, outside = screen(session, today, horizon, held)
-    start = page * GROUP
+    start = page * size
     if start and start >= len(eligible):
         return dict(error="page_changed")
-    group = eligible[start:start + GROUP]
+    group = eligible[start:start + size]
     if is_corporate:
         entries, response = market.corporate.group_ratings(market, group, at)
         if response:

@@ -1,6 +1,7 @@
 """The isolated BCS worker is the only process that can fetch an ask book."""
 from datetime import datetime, timedelta
 from decimal import Decimal
+from time import monotonic, sleep
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -14,6 +15,7 @@ from app.portfolio.models import Control
 TTL = timedelta(seconds=30)
 CLOCK_SKEW = timedelta(seconds=3)
 DEPTH = 20
+BOOK_BATCH = 12
 
 
 def recent(timestamp, at):
@@ -61,20 +63,33 @@ def read_book(broker, row):
 
 
 def process_book(engine, broker):
-    """At most one recent request per worker cycle. An interrupted read can be retried."""
+    """Commit each book separately. Stop draining on an upstream failure or empty queue."""
     with Session(engine) as session, session.begin():
         row = session.scalar(select(AskSnapshot).where(
             AskSnapshot.finished_at.is_(None), AskSnapshot.requested_at > now() - TTL
         ).order_by(AskSnapshot.requested_at).limit(1).with_for_update(skip_locked=True))
         if not row:
-            return
+            return False
+        proceed = True
         try:
             read_book(broker, row)
         except BrokerError:
             row.error = "book_unavailable"
+            proceed = False
         except EstimateError as exc:
             row.error = str(exc)
         row.finished_at = now()
+        return proceed
+
+
+def process_batch(engine, broker):
+    """Pace a single reader below the BCS quota, regularly yielding to account sync."""
+    deadline = monotonic() + 8
+    for index in range(BOOK_BATCH):
+        if index:
+            sleep(0.3)
+        if monotonic() >= deadline or not process_book(engine, broker):
+            break
 
 
 def ask_levels(row):

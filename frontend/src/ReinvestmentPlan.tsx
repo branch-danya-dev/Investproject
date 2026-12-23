@@ -4,6 +4,8 @@ import { formatted, rateLabel } from './bondScenario';
 import { reasonLabel, remainingSeconds } from './selection';
 import { amounts, blankStrategy, initialDraft, normalizeStrategy, planningMessage, sources, type Strategy } from './reinvestment';
 import type { SelectionRequest } from './SelectionRules';
+import { PortfolioProjection } from './PortfolioProjection';
+import type { Projection } from './projection';
 
 type Summary = {
   cash: string; locked: string; reserve: string; spendable: string; opening: string; used: string;
@@ -12,11 +14,12 @@ type Summary = {
 };
 type Pick = {
   name: string; secid: string; isin: string; board: string; lots: number; units: number; ask_pct: string;
-  total: string; fee: string; accrued: string; annual_pct: string; book_at: string;
+  total: string; fee: string; accrued: string; annual_pct: string; book_at: string; settlement: string;
   impacts: { name: string; before: string; after: string; cap: string }[];
 };
-type Plan = { reason: string } | { pending: string } | {
+type Plan = { reason: string } | { pending: string; count: number; waiting: number } | {
   items: Pick[]; skipped: { name: string; reason: string }[]; count: number; universe: number;
+  page: number; offset: number; page_size: number; comparison: Projection; as_of: string;
   expires_at: string | null; total: string; remaining: string; budget: string; outside: string; goal: string;
 };
 type State = { account_revision: string; revision: string | null; library_revision: string | null;
@@ -53,27 +56,40 @@ function Breakdown({ value: v }: { value: Summary }) {
   </>;
 }
 
-function Proposal({ plan, time }: { plan: Plan; time: number }) {
-  if ('pending' in plan) return <p role="status">Проверяем выпуски и свежесть цен…</p>;
-  if ('reason' in plan) return <p>{message(plan.reason)}</p>;
+function Proposal({ plan, time, move, busy }: { plan: Plan; time: number; move: (page: number) => void; busy: boolean }) {
+  if ('pending' in plan) return <p role="status">{message('waiting_' + plan.pending)} · осталось {plan.waiting} из {plan.count}</p>;
+  if ('reason' in plan) return <><p>{message(plan.reason)}</p>
+    {['page_changed', 'expired'].includes(plan.reason) && <button disabled={busy} onClick={() => move(0)}>Начать с первой группы</button>}</>;
   const seconds = plan.expires_at ? remainingSeconds(plan.expires_at, time) : 0;
-  if (plan.expires_at && seconds === 0) return <p role="status">Цены устарели. Для нового плана обновите расчёт.</p>;
+  const expired = !!plan.expires_at && seconds === 0;
+  const end = plan.offset + plan.count;
   return <article>
+    <div className="panel-heading">
+      <b>{plan.count ? 'Выпуски ' + (plan.offset + 1) + '–' + end + ' из ' + plan.universe : 'Нет выпусков по условиям правила'}</b>
+      {plan.universe > plan.page_size && <div className="period-nav">
+        <button disabled={busy || plan.page === 0} onClick={() => move(plan.page - 1)}>← Назад</button>
+        <button disabled={busy || end >= plan.universe} onClick={() => move(plan.page + 1)}>Следующие →</button>
+      </div>}
+    </div>
+    {plan.universe > plan.page_size && <p className="muted">У каждой группы свой вариант на весь бюджет. При переходе он заменит текущий.</p>}
+    {expired ? <div className="reserve"><p role="status">Цены устарели. Сравнение ниже относится к расчёту на {date(plan.as_of)} МСК.</p>
+      <button disabled={busy} onClick={() => move(plan.page)}>Обновить цены</button></div> : <>
     <p><b>В плане {fixedAmount(plan.total)}</b> · останется {fixedAmount(plan.remaining)} из {fixedAmount(plan.budget)}</p>
-    <p className="muted">Первая группа подбора · проверено {plan.count} из {plan.universe}.
-      Приоритет · {plan.goal === 'yield' ? 'выше доходность' : 'раньше погашение'}.
+    <p className="muted">Приоритет · {plan.goal === 'yield' ? 'выше доходность' : 'раньше погашение'}.
       {plan.expires_at && ' Цены ещё ' + seconds + ' с.'}</p>
     {/[1-9]/.test(plan.outside) && <p>Сверх бюджета выбранного правила останется {fixedAmount(plan.outside)}.</p>}
     {!plan.items.length && <p>Подходящих лотов в этой группе нет. Сумма остаётся на следующий расчёт.</p>}
     {plan.items.map(r => <article key={r.secid}>
       <div className="panel-heading"><b>{r.name}</b><strong>{fixedAmount(r.total)}</strong></div>
       <p>{r.lots} лот. · {r.units} шт. · цена {formatted(r.ask_pct)}% номинала · {rateLabel(r.annual_pct)} годовых до налогов</p>
-      <p>{r.isin} · {r.board} · стакан БКС на {date(r.book_at)} МСК</p>
+      <p>{r.isin} · {r.board} · расчёты {r.settlement.split('-').reverse().join('.')} · стакан БКС на {date(r.book_at)} МСК</p>
       <p>В сумме учтены НКД {fixedAmount(r.accrued)} и комиссия {fixedAmount(r.fee)}.</p>
       {r.impacts.map((g, i) => <p key={i}>{g.name} · до плана {fixedAmount(g.before)} · с этой строкой {fixedAmount(g.after)} из {fixedAmount(g.cap)}</p>)}
     </article>)}
     {plan.skipped.length > 0 && <details><summary>Почему исключены другие выпуски</summary>
       {plan.skipped.map((r, i) => <p key={i}>{r.name} · {message(r.reason)}</p>)}</details>}
+    </>}
+    <PortfolioProjection value={plan.comparison}/>
   </article>;
 }
 
@@ -102,7 +118,7 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
     setState(old => old && { ...old, plan: undefined, summary: undefined });
   }
 
-  async function send(action: Action, snapshot: State) {
+  async function send(action: Action, snapshot: State, page = 0) {
     if (!account || account !== snapshot.account_revision) return;
     let strategy: Strategy | undefined;
     if (action === 'save' || action === 'preview') {
@@ -118,7 +134,7 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
     const controller = new AbortController();
     run.current = controller;
     let start = Date.now();
-    const body = { action, account_revision: account, revision: snapshot.revision,
+    const body = { action, page, account_revision: account, revision: snapshot.revision,
       library_revision: snapshot.library_revision, strategy };
 
     async function poll() {
@@ -132,7 +148,9 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
           draftOwner.current = null;
           reload(n => n + 1);
         } else {
-          setTime(Date.now()); setState(response);
+          setTime(Date.now());
+          setState(old => response.plan && 'pending' in response.plan && old?.plan && 'page' in old.plan &&
+            page === old.plan.page && old.summary?.as_of === response.summary?.as_of ? old : response);
           if (response.plan && 'pending' in response.plan) {
             if (Date.now() - start < 360000) {
               timer.current = window.setTimeout(() => void poll(), 2500);
@@ -213,7 +231,8 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
       {state.summary && <>
         {editing && <p className="selection-order">Предпросмотр без сохранения</p>}
         <Breakdown value={state.summary}/>
-        {state.plan && <Proposal plan={state.plan} time={time}/>}
+        {state.plan && <Proposal plan={state.plan} time={time} busy={busy}
+          move={page => void send(editing ? 'preview' : 'plan', state, page)}/>}
         {!state.plan && !state.settings?.rule && <p>{message('no_rule')}</p>}
       </>}
       <details open={!state.enabled || editing || !!state.reason}>

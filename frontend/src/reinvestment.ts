@@ -31,6 +31,12 @@ export function normalizeStrategy(input: Strategy): Strategy {
 }
 
 const messages: Record<string, string> = {
+  waiting_market: 'Загружаем карточки и графики MOEX',
+  waiting_turnover: 'Проверяем оборот выпусков',
+  waiting_registry: 'Обновляем реестр выпусков',
+  waiting_books: 'Проверяем стаканы БКС',
+  waiting_ratings: 'Проверяем кредитные рейтинги',
+  duplicate_issue: 'Этот ISIN уже включён в план.',
   history: 'История операций или сделок неполная. Обновите портфель.',
   dates: 'Не удалось сверить даты сделок и операций.',
   trades: 'Не удалось сверить количество, валюту или сумму сделок.',
