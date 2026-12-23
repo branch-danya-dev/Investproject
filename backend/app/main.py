@@ -80,7 +80,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @app.get("/api/info")
     def info():
         return {"name": "Investment App", "version": settings.version,
-                "stage": "M6", "environment": settings.environment,
+                "stage": "M7", "environment": settings.environment,
                 "trading_enabled": False}
 
     @app.get("/api/market/bonds/{secid}")

@@ -5,6 +5,7 @@ import threading
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
+from app.bonds.events import calendar
 from app.market.models import Instrument, Snapshot, ScheduleEvent, SyncState
 from app.market.sync import Synchronizer, aware, fresh, needs_payment_refresh, now, state_key
 from app.logging_config import get_logger
@@ -113,7 +114,8 @@ class MarketService:
             events = [{"kind": e.kind, "date": e.event_date, "amount": e.amount, "currency": e.currency}
                       for e in s.scalars(select(ScheduleEvent).where(ScheduleEvent.secid == secid,
                         ScheduleEvent.board == board).order_by(ScheduleEvent.event_date, ScheduleEvent.kind))]
-            data.update(quality=quality, schedule=events)
+            data.update(quality=quality, schedule=events,
+                        corporate_events=calendar(s, self.settings, [(secid, board)], now()))
             return data
 
     def request_card(self, secid, board, force=False):

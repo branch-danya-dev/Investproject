@@ -133,6 +133,32 @@ def test_failure_retains_snapshot_and_staleness(setup):
         service.close()
 
 
+def test_offer_dates_from_iss_survive_restart_but_retained_windows_are_disabled(setup):
+    engine, settings, sync, fake = setup
+    sync.registry()
+    date = (now() + timedelta(days=8)).date().isoformat()
+    start = (now() + timedelta(days=2)).date().isoformat()
+    end = (now() + timedelta(days=6)).date().isoformat()
+    get_bond = fake.bond
+    fake.bond = lambda *args: dict(get_bond(*args), offer_date=date)
+    fake.offers = [{"OFFERDATE": date, "OFFERDATESTART": start, "OFFERDATEEND": end}]
+    sync.instrument(SEC, BOARD)
+
+    def fetch():
+        with TestClient(create_app(settings, engine)) as client:
+            data = client.get(f"/api/market/instruments/{SEC}/{BOARD}").json()["corporate_events"]
+            return [e for e in data["events"] if e["kind"] == "offer"]
+
+    assert fetch()[0]["window_end"] == end
+    fake.offers = []
+    sync.instrument(SEC, BOARD, force=True)
+    assert fetch()[0]["source"] == "OFFERDATE"
+    assert fetch()[0]["window_end"] is None
+    fake.bond = get_bond
+    sync.instrument(SEC, BOARD, force=True)
+    assert fetch() == []
+
+
 def test_lock_and_search_persistence(setup):
     engine, settings, sync, _ = setup
     sync.registry()

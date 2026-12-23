@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { BondCalculator } from './BondCalculator';
+import { BondEvents } from './BondEvents';
+import type { CalendarData } from './eventFormat';
 
 type Instrument = { secid: string; board: string; isin: string; name: string };
 type Quality = { fresh: boolean; last_success: string | null; result: string; incomplete: boolean; source_time: string | null; source_stale: boolean | null };
 type Event = { kind: string; date: string | null; amount: string | null; currency: string | null };
 type Card = Instrument & Record<string, unknown> & {
   quality: Record<string, Quality>; schedule: Event[]; sync_pending: boolean; source: string;
+  corporate_events: CalendarData;
 };
 type Registry = Record<string, { count: number; fresh: boolean; result: string; incomplete: boolean }>;
 const fields = [
@@ -99,12 +102,13 @@ export function MarketProbe() {
         {q.incomplete ? ' · неполные данные' : ''}{q.result === 'failed' ? ' · ошибка обновления' : ''}
         {q.source_stale ? ' · время источника устарело' : ''}
         {q.source_time ? ' · время источника ' + q.source_time : ''}</p>)}
+      {card.corporate_events && <BondEvents data={card.corporate_events} />}
       <BondCalculator key={path(card)} url={path(card).replace('/api/market/', '/api/portfolio/')} tick={show(card.min_price_step)}
         ready={card.quality.spec.fresh && !card.sync_pending} />
       <dl>{fields.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{show(card[key])}</dd></div>)}</dl>
       <details className="issue-schedule">
         <summary>Все события MOEX на одну бумагу · {card.schedule.length}</summary>
-        <p className="muted">Включая прошедшие даты и оферты. Для графика на выбранное количество лотов выполните расчёт покупки.</p>
+        <p className="muted">Здесь сохранены и прошедшие даты, и старые строки при неполном обновлении. Актуальные сроки показаны в разделе «Оферты и погашения».</p>
         {!card.schedule.length && <p>Расписание не подтверждено.</p>}
         {card.schedule.map((e, n) => <p key={n}>{kinds[e.kind] ?? e.kind} · {e.date ?? '—'} · {e.amount ?? '—'} {e.currency ?? ''}</p>)}
       </details>

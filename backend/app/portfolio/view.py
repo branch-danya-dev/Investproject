@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
+from app.bonds.events import portfolio_calendar
 from app.market.models import Instrument, Snapshot, SyncState
 from app.market.sync import fresh, state_key, now, aware
 from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, ConfirmedCost
@@ -134,13 +135,16 @@ def portfolio_view(engine, settings):
                 r["profit"] = r["clean_value"] - book["cost"]
         if valid and positions and all(r["profit"] is not None for r in positions):
             profit = sum((r["profit"] for r in positions), Decimal(0))
-        payments, coupons = account_payments(s, settings, positions, datasets, control, now())
+        at = now()
+        payments, coupons = account_payments(s, settings, positions, datasets, control, at)
+        events = portfolio_calendar(s, settings, positions, datasets, control, at)
         return dict(positions=positions, cash=balances, datasets=datasets, fee_profile=profile_view(s, settings),
                     sync_state=control.state if control else "unknown",
                     last_sync=control.finished_at if control else None,
                     total=total, cash_total=cash_total, bonds_total=bonds_total, currency=total_currency,
                     cash_currency=cash_currency, bonds_currency=bonds_currency,
-                    coupons=coupons, payments=payments, profit=profit, performance=actual)
+                    coupons=coupons, payments=payments, profit=profit, performance=actual,
+                    corporate_events=events)
 
 
 def history_view(engine, kind, offset, limit):

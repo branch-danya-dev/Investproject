@@ -49,7 +49,7 @@ function App() {
   const db = health === 'ready' || health === 'schema' ? 'Подключена' : health === 'database' ? 'Недоступна' : 'Не проверена';
   const schema = health === 'ready' ? 'Актуальна' : health === 'schema' ? 'Не актуальна' : 'Не проверена';
   return <main className="shell">
-    <header><span className="eyebrow">ЛИЧНЫЕ ИНВЕСТИЦИИ</span><span className="stage">{info?.stage ?? 'M6'} / ОБЛИГАЦИИ</span></header>
+    <header><span className="eyebrow">ЛИЧНЫЕ ИНВЕСТИЦИИ</span><span className="stage">{info?.stage ?? 'M7'} / ОБЛИГАЦИИ</span></header>
     <section className="intro"><h1>Инвестиционный кабинет</h1><p>Портфель и справочник облигаций. Торговые операции отключены.</p></section>
     <Portfolio />
     <section className="panel" aria-labelledby="status-heading">

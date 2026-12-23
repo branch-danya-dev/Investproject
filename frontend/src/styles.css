@@ -73,6 +73,20 @@ td small { display: block; font-size: 11px; }
 .performance dd { overflow-wrap: anywhere; min-width: 0; }
 .performance td details { margin: 0; }
 .performance .payment-sums strong { color: inherit; }
+.bond-events { margin: 20px 0; border-top: 1px solid var(--border); padding-top: 14px; }
+.bond-events h3 { font-size: 16px; margin: 2px 0; }
+.bond-events p { margin: 6px 0; overflow-wrap: anywhere; }
+.bond-events .panel-heading { flex-wrap: wrap; gap: 5px 12px; }
+.event-count { color: var(--warn); font-size: 13px; font-weight: 600; }
+.bond-event { margin: 10px 0; border-left: 3px solid var(--border); padding: 10px 14px 5px;
+  border-radius: 0 9px 9px 0; background: color-mix(in srgb, var(--accent) 4%, var(--panel)); }
+.bond-event.reminder { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 6%, var(--panel)); }
+.bond-event .panel-heading { font-size: 14px; }
+.bond-event .panel-heading span { font-size: 13px; color: var(--muted); }
+.bond-event dl { margin: 9px 0; }
+.bond-event dl > div { padding: 6px 0; }
+.bond-event dt, .bond-event dd { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+.bond-events summary { color: var(--accent); cursor: pointer; font-size: 14px; }
 .payment-plan .table-scroll, .account-payments .table-scroll { max-height: 310px; }
 .payment-plan th, .account-payments th { position: sticky; top: 0; background: var(--panel); }
 @media (max-width: 520px) { .estimate .market-form { grid-template-columns: minmax(0, 1fr); } .estimate { padding: 12px; } }
