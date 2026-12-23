@@ -1,0 +1,136 @@
+import { useCallback, useEffect, useState } from 'react';
+
+type Amount = string | null;
+type Position = { ticker: string; board: string; name: string | null; settlement: string; exchange: string;
+  quantity: Amount; currency: string | null; clean_value: Amount; accrued: Amount; acquisition_price: Amount;
+  profit: Amount; share: Amount; quote_fresh: boolean; quote_time: string | null };
+type Cash = { currency: string; settlement: string; exchange: string; amount: Amount; locked: Amount };
+type Dataset = { result: string; complete: boolean; error: string | null; last_success: string | null;
+  coverage_start: string | null; coverage_end: string | null };
+type PortfolioData = { positions: Position[]; cash: Cash[]; datasets: Record<string, Dataset>;
+  sync_state: string; last_sync: string | null; total: Amount; cash_total: Amount; bonds_total: Amount;
+  currency: string | null; cash_currency: string | null; bonds_currency: string | null;
+  coupons: Record<string, string> | null; profit: Amount };
+type History = { items: Record<string, string | null>[]; count: number };
+type Kind = 'operations' | 'trades';
+const names: Record<string, string> = { positions: 'Позиции', cash: 'Деньги', trades: 'Сделки', operations: 'Операции', other_assets: 'Прочие активы' };
+const operationNames: Record<string, string> = { PayIn: 'Пополнение', PayOut: 'Вывод', Commission: 'Комиссия',
+  Dividend: 'Дивиденд', Coupon: 'Купон', CouponPayment: 'Купон', Amortization: 'Амортизация', Redemption: 'Погашение' };
+const amount = (v: Amount, currency?: string | null) => v == null ? 'Недоступно' : `${v}${currency ? ' ' + currency : ''}`;
+const date = (v: string | null) => v ? new Date(v).toLocaleString('ru-RU') : 'Нет данных';
+
+async function request(path: string, method = 'GET', body?: object) {
+  const res = await fetch('/api/portfolio' + path, { method, cache: 'no-store',
+    headers: body ? { 'Content-Type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error(res.status === 401 ? 'Требуется вход или неверный пароль' :
+    res.status === 429 ? 'Слишком много попыток. Повторите позже.' :
+    res.status === 503 ? 'Сначала задайте локальный пароль в терминале.' : 'Запрос не выполнен');
+  return res.json();
+}
+
+export function Portfolio() {
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+  const [password, setPassword] = useState('');
+  const [data, setData] = useState<PortfolioData | null>(null);
+  const [error, setError] = useState('');
+  const [kind, setKind] = useState<Kind>('operations');
+  const [offset, setOffset] = useState(0);
+  const [history, setHistory] = useState<History | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    try { setData(await request('')); }
+    catch (e) { setError((e as Error).message); }
+  }, []);
+  useEffect(() => {
+    let active = true;
+    request('/session').then(v => { if (active) setSignedIn(v.authenticated); })
+      .catch(() => { if (active) { setSignedIn(false); setError('Нет связи с приложением'); } });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (!signedIn) return;
+    void load();
+    const timer = window.setInterval(() => { void load(); }, 15000);
+    return () => window.clearInterval(timer);
+  }, [signedIn, load]);
+  useEffect(() => {
+    if (!signedIn) return;
+    let active = true;
+    request(`/history?kind=${kind}&offset=${offset}&limit=25`).then(v => { if (active) setHistory(v); })
+      .catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [signedIn, kind, offset, data?.last_sync]);
+  async function login(e: React.FormEvent) {
+    e.preventDefault(); setBusy(true); setError('');
+    try { await request('/login', 'POST', { password }); setSignedIn(true); }
+    catch (e) { setError((e as Error).message); }
+    finally { setPassword(''); setBusy(false); }
+  }
+  async function logout() {
+    try {
+      await request('/logout', 'POST');
+      setSignedIn(false); setData(null); setHistory(null); setError(''); setOffset(0);
+    } catch (e) { setError((e as Error).message); }
+  }
+  async function sync() {
+    setBusy(true); setError('');
+    try {
+      const result = await request('/sync', 'POST');
+      if (!result.queued) setError('Обновление уже выполняется или подключение отключено.');
+      await load();
+    } catch (e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  }
+  return <section className="panel portfolio-panel" aria-labelledby="portfolio-heading">
+    <div className="panel-heading"><div><span className="eyebrow">ЛИЧНЫЕ ДАННЫЕ</span>
+      <h2 id="portfolio-heading">Портфель</h2></div>
+      {signedIn && <button onClick={() => void logout()}>Выйти</button>}</div>
+    {error && <p className="market-error" role="alert">{error}</p>}
+    {signedIn === null ? <p>Проверка входа…</p> : !signedIn ?
+      <form className="market-form" onSubmit={login}>
+        <label>Локальный пароль<input type="password" autoComplete="current-password" value={password}
+          maxLength={256} required onChange={e => setPassword(e.target.value)} /></label>
+        <button disabled={busy}>Войти</button>
+      </form> : data && <>
+      <div className="panel-heading"><p>Последняя синхронизация {date(data.last_sync)}</p>
+        <button disabled={busy || data.sync_state !== 'idle'} onClick={() => void sync()}>Обновить портфель</button></div>
+      {data.sync_state === 'disabled' && <p>Подключение БКС не настроено.</p>}
+      {data.sync_state !== 'idle' && data.sync_state !== 'disabled' && <p>Синхронизация выполняется…</p>}
+      <dl>
+        <div><dt>Общая стоимость</dt><dd>{amount(data.total, data.currency)}</dd></div>
+        <div><dt>Денежный остаток</dt><dd>{amount(data.cash_total, data.cash_currency)}</dd></div>
+        <div><dt>Стоимость облигаций с НКД</dt><dd>{amount(data.bonds_total, data.bonds_currency)}</dd></div>
+        <div><dt>Полученные купоны</dt><dd>{data.coupons ? Object.entries(data.coupons).map(([c, v]) => amount(v, c)).join(' · ') : 'Недоступно'}</dd></div>
+        <div><dt>Финансовый результат</dt><dd>{amount(data.profit)}</dd></div>
+      </dl>
+      <h3>Денежные остатки</h3>
+      <div className="table-scroll"><table><thead><tr><th>Валюта</th><th>Режим</th><th>Остаток</th><th>Заблокировано</th></tr></thead>
+        <tbody>{data.cash.map((r, i) => <tr key={i}><td>{r.currency}</td><td>{r.exchange} / {r.settlement}</td>
+          <td>{amount(r.amount)}</td><td>{amount(r.locked)}</td></tr>)}</tbody></table></div>
+      <h3>Инструменты</h3>
+      <div className="table-scroll"><table><thead><tr><th>Инструмент</th><th>Режим</th><th>Количество</th>
+        <th>Стоимость</th><th>НКД</th><th>Цена покупки</th><th>Прибыль</th><th>Доля, %</th></tr></thead>
+        <tbody>{data.positions.map((r, i) => <tr key={i}><td>{r.ticker}<small>{r.name ?? 'Нет в реестре'}</small></td>
+          <td>{r.board} / {r.settlement}</td><td>{amount(r.quantity)}</td><td>{amount(r.clean_value, r.currency)}
+          <small>{r.quote_time ? date(r.quote_time) : 'Нет времени котировки'}</small>
+          {!r.quote_fresh && <small>Котировка не подтверждена</small>}</td><td>{amount(r.accrued, r.currency)}</td>
+          <td>{amount(r.acquisition_price)}</td><td>{amount(r.profit)}</td><td>{amount(r.share)}</td></tr>)}</tbody></table></div>
+      <h3>Состояние данных</h3>
+      {Object.entries(data.datasets).map(([key, v]) => <p className="muted" key={key}>
+        {names[key] ?? key} · {v.result} · {date(v.last_success)} {v.error && `· ${v.error}`}
+        {v.coverage_start && ` · Проверенный период ${v.coverage_start} — ${v.coverage_end}`}
+      </p>)}
+      <h3>История</h3>
+      <div className="panel-heading"><div><button onClick={() => { setKind('operations'); setOffset(0); setHistory(null); }}>Операции</button>{' '}
+        <button onClick={() => { setKind('trades'); setOffset(0); setHistory(null); }}>Сделки</button></div>
+        <span className="muted">{kind === 'operations' ? 'Операции' : 'Сделки'}</span></div>
+      <div className="table-scroll"><table><thead><tr><th>Дата</th><th>Тип</th><th>Инструмент</th><th>Сумма / объём</th><th>Статус</th></tr></thead>
+        <tbody>{history?.items.map((r, i) => <tr key={i}><td>{date(r.date)}</td><td>{r.kind ? operationNames[r.kind] ?? r.kind : r.side === '1' ? 'Покупка' : r.side === '2' ? 'Продажа' : r.side}</td>
+          <td>{r.ticker ?? '—'}</td><td>{amount(r.amount ?? r.volume, r.currency ?? r.settlement_currency)}</td><td>{r.status ?? '—'}</td></tr>)}</tbody></table></div>
+      <div className="panel-heading"><button disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - 25))}>Назад</button>
+        <span className="muted">{history?.count ?? 0} записей</span>
+        <button disabled={!history || offset + 25 >= history.count} onClick={() => setOffset(n => n + 25)}>Далее</button></div>
+    </>}
+  </section>;
+}

@@ -11,6 +11,7 @@
 | M2 | [Broker Connector](M2-broker-connector.md) | Транспорт принят; финансовая сверка перенесена в M4–M6 |
 | M3 | [Market Data Engine](M3-market-data-engine.md) | Реализация; требуется проверка источников на реальных выпусках |
 | M3.2 | [Market Data Storage](M3.2-market-data-storage.md) | Хранение и синхронизация; ограничения проверки БКС указаны в журнале |
+| M4 | [Portfolio Engine](M4-portfolio-engine.md) | Read-only синхронизация и локальный кабинет |
 
 ## Регламент
 

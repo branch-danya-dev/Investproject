@@ -2,6 +2,7 @@
 import argparse
 import json
 from urllib.request import urlopen
+from urllib.error import HTTPError
 
 
 def run(base: str):
@@ -14,7 +15,13 @@ def run(base: str):
     assert json.loads(get('/api/health/live')) == {'status': 'ok'}
     assert json.loads(get('/api/health/ready')) == {'status': 'ok', 'database': 'ok', 'schema': 'current'}
     info = json.loads(get('/api/info'))
-    assert info['stage'] == 'M3' and info['trading_enabled'] is False
+    assert info['stage'] == 'M4' and info['trading_enabled'] is False
+    try:
+        get('/api/portfolio')
+    except HTTPError as exc:
+        assert exc.code == 401
+    else:
+        raise AssertionError('Private portfolio must require authentication')
     print('PASS: frontend, proxy, backend, database readiness, migration revision, trading disabled')
 
 
