@@ -257,7 +257,7 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
   return <section className="selection reinvestment" aria-labelledby="plan-title">
     <div className="panel-heading"><h3 id="plan-title">План реинвестирования</h3>
       <span className="eyebrow">{!state ? 'Проверка счёта' : state.enabled ? 'Расчёт включён' : 'Расчёт выключен'}</span></div>
-    <p>План показывает возможные покупки. Приложение не выставляет заявки и не резервирует деньги.</p>
+    <p>Сам расчёт плана не выставляет заявки и не резервирует деньги. Каждая отправка в БКС требует отдельного подтверждения.</p>
     {!account && <p>Для расчёта нужен подтверждённый счёт БКС. Дождитесь синхронизации.</p>}
     {state?.summary && <>
       {editing && <p className="selection-order">Предпросмотр без сохранения</p>}

@@ -35,7 +35,7 @@ async function request(path: string, method = 'GET', body?: object, signal?: Abo
     headers: { 'X-Portfolio-Request': '1', ...(body && { 'Content-Type': 'application/json' }) },
     body: body ? JSON.stringify(body) : undefined });
   if (res.status === 401 && path !== '/login') throw new SignedOut('Сеанс завершён. Войдите снова.');
-  if (res.status === 403 && path === '/trade/confirm') return { error: 'approval_expired' };
+  if (res.status === 403 && path.startsWith('/trade/')) return { error: 'approval_expired' };
   if (res.status === 409 && path === '/fee-plan') throw new Error('Данные счёта изменились. Дождитесь обновления портфеля и проверьте тариф ещё раз.');
   if (!res.ok) throw new Error(res.status === 401 ? 'Неверный локальный пароль.' :
     res.status === 429 ? 'Слишком много попыток. Повторите позже.' :

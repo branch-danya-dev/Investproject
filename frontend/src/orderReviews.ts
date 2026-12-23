@@ -2,7 +2,7 @@ export type ReviewChoice = { review_id?: string; name: string; isin: string; lot
 export type ReviewPlan = { expires_at: string | null; items: ReviewChoice[] };
 type State = 'pending' | 'checked' | 'blocked' | 'expired' | 'dismissed';
 export type Review = {
-  terms?: string | null; confirmation?: Decision | null;
+  terms?: string | null; confirmation?: Decision | null; real_order?: boolean;
   id: string; status: State; created_at: string; expires_at: string; checked_at: string | null;
   dismissed_at: string | null; rule: string; fee_pct: string;
   item: ReviewChoice & { secid: string; board: string; settlement: string; face: string; book_at: string };
@@ -42,6 +42,20 @@ export const decisionLabels: Record<Decision['status'], string> = {
 };
 
 const tradeMessages: Record<string, string> = {
+  enroll_offline: 'Первый пароль задаётся при выключенном торговом режиме.',
+  worker_offline: 'Нет связи с торговым процессом для этого счёта.',
+  stopped: 'Разрешение на новые заявки отозвано. Проверьте состояние доступа.',
+  board_unverified: 'Для этого режима торгов единицы цены не подтверждены.',
+  prepare_again: 'После включения отправки проверьте новую строку плана.',
+  sync_required: 'Обновите портфель после предыдущей заявки и рассчитайте новый план.',
+  active_orders: 'Существуют другие активные заявки или БКС не подтвердил их отсутствие.',
+  order_pending: 'Дождитесь окончательного статуса предыдущей заявки.',
+  cannot_cancel: 'Отмену нельзя повторить. Проверьте статус в БКС.',
+  status_unknown: 'Статус неизвестен. Идёт сверка без повторной отправки. Проверьте БКС.',
+  awaiting_broker: 'Ожидаем ответ БКС. Не повторяйте поручение.',
+  cancel_requested: 'Отмена запрошена. До ответа БКС возможны сделки.',
+  cancel_uncertain: 'Отмена пока не подтверждена. Проверьте заявку в БКС.',
+  cancel_expired: 'Срок разрешения на отмену истёк. Проверьте статус заявки.',
   wrong_password: 'Неверный пароль подтверждения.',
   password_length: 'Введите одинаковые пароли от 12 до 256 символов.',
   password_reused: 'Выберите другой пароль. Пароли для просмотра и подтверждения должны различаться.',
@@ -64,9 +78,33 @@ export function accessActive(access: TradeAccess | null, now: number) {
 }
 
 export function confirmationBody(review: Review, access: TradeAccess | null, account: string, now: number) {
-  if (!access || !accessActive(access, now) || !review.terms || review.confirmation ||
+  if (!access || !accessActive(access, now) || !review.terms || review.confirmation || review.real_order ||
       reviewState(review, now) !== 'checked' || !review.result.total || review.result.reason) return null;
   return { review_id: review.id, account_revision: account, terms: review.terms, generation: access.generation, confirm: true };
+}
+
+export type Execution = {
+  configured: boolean; online: boolean; busy: boolean; armed: boolean; armed_at?: string | null;
+  account_revision: string | null; epoch: string | null; boards: string[]; orders: BrokerOrder[];
+};
+export type BrokerOrder = {
+  client_id: string; review_id: string; name: string; isin: string; board: string; quantity: number;
+  limit: string; total: string; filled: number | null; average: string | null; requested_at: string;
+  checked_at: string | null; state: string; reason?: string; active: boolean; cancel_requested: boolean;
+  can_cancel: boolean; events: { at: string; state: string; filled: number | null; reason: string | null }[];
+};
+export const brokerLabels: Record<string, string> = {
+  queued: 'Проверяем перед отправкой', blocked: 'Не отправлена', unknown: 'Статус уточняется',
+  accepted: 'Ожидает принятия', open: 'Активна', partial: 'Частично исполнена', filled: 'Исполнена',
+  cancelled: 'Остаток отменён', rejected: 'Отклонена БКС', cancelling: 'В процессе отмены',
+};
+export function purchaseBody(review: Review, access: TradeAccess | null, account: string, now: number, state: Execution) {
+  const local = confirmationBody(review, access, account, now);
+  if (!local || !state.configured || !state.online || !state.armed || state.busy || !state.epoch ||
+      state.account_revision !== account || !state.boards.includes(review.item.board) ||
+      !state.armed_at || !(Date.parse(review.created_at) >= Date.parse(state.armed_at)) ||
+      state.orders.some(o => o.review_id === review.id || o.active)) return null;
+  return { ...local, epoch: state.epoch, action: 'send_limit_day_buy' };
 }
 
 export function decisionState(review: Review, time: number) {

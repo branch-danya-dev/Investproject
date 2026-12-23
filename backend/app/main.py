@@ -19,6 +19,7 @@ from app.portfolio.simulation import simulation_router
 from app.portfolio.order_reviews import review_router
 from app.portfolio.trade_auth import trade_access_router
 from app.portfolio.trade_confirmation import confirmation_router
+from app.portfolio.execution import execution_router
 from app.portfolio.virtual_api import virtual_router
 from app.portfolio.virtual_engine import start_scheduler
 from app.bonds.api import estimate_router
@@ -63,6 +64,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(review_router(market))
     app.include_router(trade_access_router(database, settings))
     app.include_router(confirmation_router(database, settings))
+    app.include_router(execution_router(database, settings))
     app.include_router(virtual_router(market))
 
     @app.middleware("http")
@@ -101,7 +103,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     def info():
         return {"name": "Investment App", "version": settings.version,
                 "stage": "M11", "environment": settings.environment,
-                "trading_enabled": False}
+                "trading_enabled": settings.manual_trading}
 
     @app.get("/api/market/bonds/{secid}")
     def market_bond(secid: str, board: str = "TQOB"):

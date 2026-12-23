@@ -4,7 +4,7 @@ export interface AppInfo {
   version: string;
   stage: string;
   environment: string;
-  trading_enabled: false;
+  trading_enabled: boolean;
 }
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -20,6 +20,7 @@ export function parseHealth(code: number, body: unknown): Health {
 }
 export function parseInfo(body: unknown): AppInfo | null {
   if (!isRecord(body) || typeof body.name !== 'string' || typeof body.version !== 'string' ||
-      typeof body.stage !== 'string' || typeof body.environment !== 'string' || body.trading_enabled !== false) return null;
-  return { name: body.name, version: body.version, stage: body.stage, environment: body.environment, trading_enabled: false };
+      typeof body.stage !== 'string' || typeof body.environment !== 'string' || typeof body.trading_enabled !== 'boolean' ||
+      (body.trading_enabled && body.stage !== 'M11')) return null;
+  return { name: body.name, version: body.version, stage: body.stage, environment: body.environment, trading_enabled: body.trading_enabled };
 }

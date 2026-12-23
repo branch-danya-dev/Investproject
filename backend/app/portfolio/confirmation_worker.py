@@ -92,6 +92,13 @@ def observe(broker, tag, item):
     return limits, book
 
 
+def verify_observation(session, settings, profile, row, limits, book, data, at):
+    rule = verify_plan(session, settings, profile, row.snapshot, at)
+    check_limits(session, limits, row, at, data)
+    check_purchase(session, settings, row.snapshot, rule, book, data, at)
+    compare_book(row.result, data)
+
+
 def process_confirmation(engine, settings, broker):
     # A worker may restart or lose its session mid-read. Never carry a lock over a network call.
     with Session(engine) as session:
@@ -128,10 +135,7 @@ def process_confirmation(engine, settings, broker):
         error = valid_request(session, settings, profile, access, row, decision, at) or error
         if not error:
             try:
-                rule = verify_plan(session, settings, profile, row.snapshot, at)
-                check_limits(session, limits, row, at, data)
-                check_purchase(session, settings, row.snapshot, rule, book, data, at)
-                compare_book(row.result, data)
+                verify_observation(session, settings, profile, row, limits, book, data, at)
             except EstimateError as exc:
                 error = str(exc)
             except (BrokerError, Incomplete, ValueError, KeyError, TypeError, ArithmeticError, AttributeError):

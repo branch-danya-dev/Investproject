@@ -8,6 +8,7 @@ import type { SelectionRequest } from './SelectionRules';
 import { labels, reviewChoices, reviewState, decisionState, decisionLabels, tradeMessage,
   accessActive, confirmationBody, type TradeAccess, type Review, type ReviewPlan } from './orderReviews';
 import { TradeAccessPanel } from './TradeAccessPanel';
+import { BrokerPanel } from './BrokerPanel';
 
 type Props = {
   request: SelectionRequest; account: string; plan: ReviewPlan | null; busy: boolean;
@@ -60,7 +61,8 @@ function ReviewCard({ review, time, close, access, approve, disabled }: {
       {decision === 'confirmed' && outcome?.total && <p>Проверенная сумма {rub(outcome.total)}. Деньги на счёте не списаны и не заблокированы.</p>}
       {outcome?.reason && <p className="simulation-note">{message(outcome.reason)} Для новой проверки пересчитайте план.</p>}
     </div>}
-    {!decision && state === 'checked' && !canApprove && <p className="simulation-note">
+    {review.real_order && <p>Решение передано в журнал «Реальные заявки в БКС». Уточните статус там.</p>}
+    {!review.real_order && !decision && state === 'checked' && !canApprove && <p className="simulation-note">
       {review.terms ? 'Для подтверждения откройте доступ отдельным паролем выше.' : 'Обновите план и проверьте выпуск заново.'}</p>}
     {confirming ? <div className="trade-confirm">
       <b>Подтвердить одну покупку в приложении?</b>
@@ -72,7 +74,7 @@ function ReviewCard({ review, time, close, access, approve, disabled }: {
         <button onClick={() => setPicked(null)}>Назад</button>
       </div>
     </div> : <div className="selection-nav">
-      {canApprove && <button className="compare" disabled={disabled} onClick={() => setPicked(fingerprint)}>К подтверждению</button>}
+      {canApprove && <button className="compare" disabled={disabled} onClick={() => setPicked(fingerprint)}>К локальному подтверждению</button>}
       {close && <button disabled={disabled} onClick={close}>Закрыть черновик</button>}
     </div>}
   </article>;
@@ -158,16 +160,18 @@ export function OrderReviewJournal({ request, account, plan, busy, onFailure }: 
   }, [plan, reviews, access]);
   const choices = reviewChoices(plan, reviews, time);
   function card(row: Review) {
-    const canClose = !row.confirmation && ['pending', 'checked'].includes(reviewState(row, time));
+    const canClose = !row.real_order && !row.confirmation && ['pending', 'checked'].includes(reviewState(row, time));
     return <ReviewCard key={row.id} review={row} time={time} access={access} disabled={loading || busy}
       approve={() => void approve(row)} close={canClose && !loading ?
       () => void load({ action: 'dismiss', review_id: row.id }) : undefined}/>;
   }
   return <section className="paper-journal" aria-label="Черновики покупок">
-    <div className="panel-heading"><h4>Черновики покупок</h4><span className="eyebrow">Отправка отключена</span></div>
+    <div className="panel-heading"><h4>Черновики покупок</h4><span className="eyebrow">По одной покупке</span></div>
     <TradeAccessPanel key={refresh} request={request} account={account} access={access} update={setAccess}
       time={time} onFailure={onFailure}/>
-    <p>Выберите покупку для проверки. Подтверждение каждой строки выполняется отдельно, без отправки поручения в БКС.</p>
+    <BrokerPanel account={account} request={request} access={access} reviews={reviews} time={time}
+      refresh={() => void load()} onFailure={onFailure}/>
+    <p>Выберите покупку для проверки. Локальное подтверждение сохраняется только в журнале приложения.</p>
     {outcome && <p className="simulation-note" role="status">{outcome}</p>}
     {choices.length > 0 && plan?.expires_at ? <>
       <p className="muted">До истечения цен плана {remainingSeconds(plan.expires_at, time)} с</p>

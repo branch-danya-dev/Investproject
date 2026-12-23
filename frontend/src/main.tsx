@@ -4,6 +4,7 @@ import { parseHealth, parseInfo } from './health';
 import type { AppInfo, Health } from './health';
 import { MarketProbe } from './MarketProbe';
 import { Portfolio } from './Portfolio';
+import { EmergencyStop } from './BrokerPanel';
 import './styles.css';
 
 const labels: Record<Health, string> = {
@@ -50,11 +51,14 @@ function App() {
   const schema = health === 'ready' ? 'Актуальна' : health === 'schema' ? 'Не актуальна' : 'Не проверена';
   return <main className="shell">
     <header><span className="eyebrow">ЛИЧНЫЕ ИНВЕСТИЦИИ</span><span className="stage">{info?.stage ?? 'M11'} / ОБЛИГАЦИИ</span></header>
-    <section className="intro"><h1>Инвестиционный кабинет</h1><p>Портфель и справочник облигаций. Торговые операции отключены.</p></section>
+    <section className="intro"><h1>Инвестиционный кабинет</h1><p>Портфель и справочник облигаций. {info?.trading_enabled
+      ? 'Подключён режим реальных поручений. Каждая покупка требует подтверждения.'
+      : info ? 'Торговые операции отключены.' : 'Состояние торговли уточняется.'}</p></section>
+    {info?.trading_enabled && <EmergencyStop/>}
     <Portfolio />
     <section className="panel" aria-labelledby="status-heading">
       <div className="panel-heading"><div><span className="eyebrow">СОСТОЯНИЕ СИСТЕМЫ</span><h2 id="status-heading" role="status" className={`status ${health}`}><span className="dot" aria-hidden="true" />{health === 'loading' ? 'Проверка…' : labels[health]}</h2></div><button disabled={health === 'loading'} onClick={() => setAttempt(n => n + 1)}>Обновить</button></div>
-      <dl><div><dt>Backend API</dt><dd>{info ? 'На связи' : 'Не подтверждён'}</dd></div><div><dt>База данных</dt><dd>{db}</dd></div><div><dt>Миграции</dt><dd>{schema}</dd></div><div><dt>Торговые операции</dt><dd>Отключены</dd></div></dl>
+      <dl><div><dt>Backend API</dt><dd>{info ? 'На связи' : 'Не подтверждён'}</dd></div><div><dt>База данных</dt><dd>{db}</dd></div><div><dt>Миграции</dt><dd>{schema}</dd></div><div><dt>Торговые операции</dt><dd>{!info ? 'Неизвестно' : info.trading_enabled ? 'Ручной режим' : 'Отключены'}</dd></div></dl>
       <p className="muted">{checked ? `Последняя проверка: ${checked}` : 'Данные состояния ещё не получены.'}</p>
     </section>
     <MarketProbe />

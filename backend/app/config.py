@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     schedule_ttl_seconds: int = 86400
     market_request_interval: float = 0.35
     market_auto_sync: bool = True
+    manual_trading: bool = False
     portfolio_history_start: str = "2026-01-26T00:00:00"
     portfolio_sync_seconds: int = 900
     portfolio_access: Literal["password", "local"] = "password"

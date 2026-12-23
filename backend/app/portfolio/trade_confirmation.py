@@ -11,7 +11,7 @@ from app.bonds.selection_rules import StrictModel, VERSION
 from app.market.sync import aware, now
 from app.portfolio.auth import require_auth
 from app.portfolio.fees import current_profile
-from app.portfolio.models import OrderConfirmation, OrderReview, TradeAccess
+from app.portfolio.models import BrokerOrder, OrderConfirmation, OrderReview, TradeAccess
 from app.portfolio.order_reviews import terms_of, verify_plan
 from app.portfolio.performance import Incomplete
 from app.portfolio.trade_auth import PATH, authorized
@@ -38,7 +38,7 @@ def other_commitments(session, row, at, *, include_pending):
     return amount
 
 
-def request_confirmation(session, settings, request, command):
+def validate_confirmation(session, settings, request, command):
     account = current_profile(session, settings, lock=True)
     if not account or account.revision != command.account_revision:
         return "account_changed"
@@ -54,7 +54,7 @@ def request_confirmation(session, settings, request, command):
     if (row.dismissed_at or not row.checked_at or row.result.get("reason") or
             not row.result.get("levels") or terms_of(row) != command.terms):
         return "review_changed"
-    if session.get(OrderConfirmation, row.id):
+    if session.get(OrderConfirmation, row.id) or session.get(BrokerOrder, row.id):
         return "decision_recorded"
     at = now()
     if aware(row.expires_at) <= at:
@@ -71,8 +71,15 @@ def request_confirmation(session, settings, request, command):
     at = now()
     if at >= min(aware(row.expires_at), aware(access.expires_at)):
         return "approval_expired"
-    session.add(OrderConfirmation(review_id=row.id, generation=access.generation,
-                                  terms=command.terms, requested_at=at, result={}))
+    return None
+
+
+def request_confirmation(session, settings, request, command):
+    error = validate_confirmation(session, settings, request, command)
+    if error:
+        return error
+    session.add(OrderConfirmation(review_id=command.review_id, generation=command.generation,
+                                  terms=command.terms, requested_at=now(), result={}))
     return None
 
 

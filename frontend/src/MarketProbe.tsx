@@ -81,7 +81,7 @@ export function MarketProbe() {
   }
   return <section className="panel market-panel">
     <span className="eyebrow">M3 / MOEX ISS</span><h2>Справочник облигаций</h2>
-    <p>Публичные данные могут запаздывать. Торговые операции отключены.</p>
+    <p>Публичные данные могут запаздывать. Из справочника заявки не отправляются.</p>
     <div className="panel-heading"><p className="muted">{registry
       ? Object.entries(registry).map(([board, st]) => board + ': ' + st.count +
         (st.fresh ? '' : ' · требует обновления')).join(' / ') : 'Проверка справочника…'}</p>

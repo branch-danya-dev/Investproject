@@ -104,6 +104,43 @@ class TradeAccess(Base):
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class TradingGate(Base):
+    """Single worker heartbeat and revocable permission for this installation."""
+    __tablename__ = "portfolio_trading_gate"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    epoch: Mapped[str] = mapped_column(String(32))
+    account_tag: Mapped[str | None] = mapped_column(String(64))
+    heartbeat: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    boards: Mapped[list[str]] = mapped_column(JSON)
+    generation: Mapped[str | None] = mapped_column(String(32))
+    armed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BrokerOrder(Base):
+    """One explicit real buy per review. Never generated from a local confirmation."""
+    __tablename__ = "portfolio_broker_orders"
+    review_id: Mapped[str] = mapped_column(ForeignKey("portfolio_order_reviews.id"), primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(36), unique=True)
+    active_slot: Mapped[int | None] = mapped_column(Integer, unique=True)
+    account_tag: Mapped[str] = mapped_column(String(64), index=True)
+    epoch: Mapped[str] = mapped_column(String(32))
+    generation: Mapped[str] = mapped_column(String(32))
+    terms: Mapped[str] = mapped_column(String(64))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    state: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str | None] = mapped_column(String(48))
+    filled: Mapped[int | None] = mapped_column(Integer)
+    average: Mapped[str | None] = mapped_column(String(48))
+    cancel_id: Mapped[str | None] = mapped_column(String(36), unique=True)
+    cancel_generation: Mapped[str | None] = mapped_column(String(32))
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    events: Mapped[list[dict]] = mapped_column(JSON)
+
+
 class OrderConfirmation(Base):
     """Single-use local decision. It cannot be submitted to a broker."""
     __tablename__ = "portfolio_confirmations"

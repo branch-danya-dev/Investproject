@@ -81,6 +81,8 @@ def authenticate(engine, settings, body, request):
         if not profile or profile.revision != body["account_revision"]:
             return {"error": "account_changed"}
         access = session.get(TradeAccess, profile.account_tag, with_for_update=True)
+        if body["action"] == "setup" and settings.manual_trading:
+            return {"error": "enroll_offline"}
         error = credentials(session, access, body, now())
         if error:
             return {"error": error, "execution_ready": False}

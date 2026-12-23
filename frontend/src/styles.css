@@ -126,6 +126,14 @@ td small { display: block; font-size: 11px; }
   .selection { padding: 12px; }
   .selection .market-form { grid-template-columns: minmax(0, 1fr); }
 }
+.emergency-stop, .broker-panel { border: 1px solid var(--warn); background: var(--panel); padding: 14px; border-radius: 12px; margin: 12px 0; overflow-wrap: anywhere; }
+.emergency-stop { position: sticky; top: 4px; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.emergency-stop span { flex: 1 1 210px; font-size: 13px; }
+.broker-panel > button, .broker-panel details { margin-top: 10px; white-space: normal; }
+.broker-panel summary { cursor: pointer; }
+button.danger { background: #a42536; border-color: #a42536; color: white; white-space: normal; }
+button.danger:hover { background: #82192b; }
+.broker-panel article { border-top: 1px solid var(--border); padding-top: 12px; }
 .payment-plan .table-scroll, .account-payments .table-scroll { max-height: 310px; }
 .payment-plan th, .account-payments th { position: sticky; top: 0; background: var(--panel); }
 @media (max-width: 520px) { .estimate .market-form { grid-template-columns: minmax(0, 1fr); } .estimate { padding: 12px; } }
