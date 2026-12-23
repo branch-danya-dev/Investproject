@@ -20,6 +20,7 @@ from app.portfolio.models import ReinvestmentPolicy, SelectionLibrary
 from app.portfolio.performance import Incomplete
 from app.portfolio.reinvestment import Strategy, budget, ledger_snapshot
 from app.portfolio.simulation import remember_plan
+from app.portfolio.order_reviews import offer_reviews
 from app.portfolio.sync import digest
 
 
@@ -107,7 +108,9 @@ def process(session, market, request=None):
                                       request.page, request.restart)
                               if rule else dict(reason="no_rule"))
             if result["plan"].get("items"):
-                remember_plan(session, market, account, result, strategy)
+                ticket = remember_plan(session, market, account, result, strategy)
+                if action == "plan":
+                    offer_reviews(session, market, ticket, result["plan"])
         return result
     except Incomplete as exc:
         return dict(**result, reason=str(exc))

@@ -90,6 +90,19 @@ class Control(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class OrderReview(Base):
+    """Local review of a proposed purchase. No broker order or reserved cash."""
+    __tablename__ = "portfolio_order_reviews"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_tag: Mapped[str] = mapped_column(String(64), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    dismissed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    snapshot: Mapped[dict] = mapped_column(JSON)
+    result: Mapped[dict] = mapped_column(JSON)
+
+
 class VirtualPortfolio(Base):
     """Fixed strategy. Balances are derived from simulation fills, never from the BCS account."""
     __tablename__ = "virtual_portfolios"

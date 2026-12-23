@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="APP_", extra="ignore")
 
     environment: str = "local"
-    version: str = "0.10.0-m10"
+    version: str = "0.11.0-m11"
     # Optional: honor configured container proxies/CA for public ISS only.
     moex_trust_env: bool = False
     registry_ttl_seconds: int = 86400

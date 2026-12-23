@@ -56,6 +56,7 @@ def remember_plan(session, market, account, result, strategy):
     cache[key] = dict(owner=owner, strategy=strategy, plan=dict(plan, as_of=source["as_of"]),
                       expiry=expiry, summary=digest(result["summary"]))
     source["simulation_id"] = key
+    return cache[key]
 
 
 def start(session, market, account, command):

@@ -76,7 +76,7 @@ def screen(session, today, horizon, held):
     return eligible, excluded
 
 
-def load_quote(session, settings, issue, at):
+def load_quote(session, settings, issue, at, *, observed_book=None):
     key = issue.secid, issue.board
     snap = session.get(Snapshot, key)
     if not snap or snap.maturity_date != issue.registry_maturity:
@@ -93,9 +93,9 @@ def load_quote(session, settings, issue, at):
             raise EstimateError("offer")
     # Keep one failed symbol from restarting the entire queue while waiting on other books.
     book = session.get(AskSnapshot, key)
-    if book and book.error and recent(book.finished_at, at):
+    if observed_book is None and book and book.error and recent(book.finished_at, at):
         raise EstimateError(book.error)
-    inputs = prepare_pricing(session, settings, key, Scenario(source="bcs", lots=1))
+    inputs = prepare_pricing(session, settings, key, Scenario(source="bcs", lots=1), observed_book=observed_book)
     if inputs is None:
         return None
     payments = schedule(session, settings, key, inputs.terms.lot_size, inputs.settlement, inputs.at)

@@ -6,6 +6,7 @@ import { amounts, blankStrategy, initialDraft, normalizeStrategy, planningMessag
 import type { SelectionRequest } from './SelectionRules';
 import { PortfolioProjection } from './PortfolioProjection';
 import { SimulationJournal } from './SimulationJournal';
+import { OrderReviewJournal } from './OrderReviewJournal';
 import type { Projection } from './projection';
 
 type Summary = {
@@ -14,6 +15,7 @@ type Summary = {
   credits: Record<keyof typeof sources, { count: number; received: string; allocated: string }>;
 };
 type Pick = {
+  review_id?: string;
   name: string; secid: string; isin: string; board: string; lots: number; units: number; ask_pct: string;
   total: string; fee: string; accrued: string; annual_pct: string; book_at: string; settlement: string;
   impacts: { name: string; before: string; after: string; cap: string }[];
@@ -261,6 +263,9 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
       {editing && <p className="selection-order">Предпросмотр без сохранения</p>}
       <Breakdown value={state.summary}/>
     </>}
+    {account && <OrderReviewJournal key={'review-' + account} request={request} account={account}
+      busy={busy || saving || !!confirm} onFailure={onFailure}
+      plan={state?.account_revision === account && state.enabled && !editing && state.plan && 'items' in state.plan ? state.plan : null}/>}
     {account && <SimulationJournal key={account} request={request} account={account} time={time}
       busy={busy || saving || !!confirm} onFailure={onFailure}
       plan={state?.account_revision === account && state.plan && 'items' in state.plan ? state.plan : null}/>}
