@@ -1,25 +1,25 @@
 """Private, read-only comparison of independent one-lot bond scenarios."""
-from datetime import datetime, timedelta
+from datetime import timedelta
 from decimal import Decimal
-from typing import Literal
 
 from fastapi import APIRouter, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.bonds.api import Scenario, evaluate
+from app.bonds.api import Scenario, prepare_pricing
 from app.bonds import corporate
-from app.bonds.corporate import CorporateLimits
-from app.bonds.books import TTL, recent
-from app.bonds.math import EstimateError
-from app.bonds.payments import MOSCOW, RUB, day
+from app.bonds.selection_rules import Comparison, Conditions, rules_router
+from app.bonds.books import TTL, ask_levels, recent
+from app.bonds.math import EstimateError, estimate
+from app.bonds.payments import MOSCOW, RUB, day, schedule
+from app.bonds.returns import maturity_return
 from app.market.models import AskSnapshot, Instrument, ScheduleEvent, Snapshot, SyncState
 from app.market.sync import aware, fresh, now, state_key
 from app.portfolio.auth import require_auth
-from app.portfolio.fees import purchase_fee
+from app.portfolio.fees import current_profile, purchase_fee
 from app.portfolio.models import Control, Dataset, Position
 
 # One request every five seconds in the broker worker, 30 seconds of book validity.
@@ -28,15 +28,8 @@ BOARD = "TQOB"
 FIXED = "Облигация с фиксированным (известным) купоном"
 
 
-class Criteria(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    budget: str = Field(pattern=r"^[0-9]{1,15}(\.[0-9]{1,2})?$")
-    maturity_by: str = Field(pattern=r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
-    min_annual_pct: str = Field(pattern=r"^-?[0-9]{1,3}(\.[0-9]{1,8})?$")
-    goal: Literal["yield", "maturity"]
-    fee_pct: str | None = Field(default=None, pattern=r"^[0-9]{1,3}(\.[0-9]{1,8})?$")
+class Criteria(Conditions):
     page: int = Field(default=0, ge=0, le=3000)
-    corporate: CorporateLimits | None = None
 
 
 def active_positions(session, settings, at):
@@ -83,7 +76,7 @@ def screen(session, today, horizon, held):
     return eligible, excluded
 
 
-def price_one(session, settings, issue, criteria, at, detail=None):
+def load_quote(session, settings, issue, at):
     key = issue.secid, issue.board
     snap = session.get(Snapshot, key)
     if not snap or snap.maturity_date != issue.registry_maturity:
@@ -102,43 +95,55 @@ def price_one(session, settings, issue, criteria, at, detail=None):
     book = session.get(AskSnapshot, key)
     if book and book.error and recent(book.finished_at, at):
         raise EstimateError(book.error)
-    budget = Decimal(criteria.budget)
-    effective = min(budget, detail["cap"] - detail["exposure"]) if detail else budget
-    cost = evaluate(session, settings, key, Scenario(source="bcs", lots=1,
-                    budget=format(effective, "f"), fee_pct=criteria.fee_pct), use_profile=True)
-    if cost is None:
+    inputs = prepare_pricing(session, settings, key, Scenario(source="bcs", lots=1))
+    if inputs is None:
         return None
+    payments = schedule(session, settings, key, inputs.terms.lot_size, inputs.settlement, inputs.at)
+    return inputs, payments
+
+
+def price_one(quote, criteria, fee, detail):
+    inputs, payments = quote
+    book, issue, snap = inputs.book, inputs.instrument, inputs.snapshot
+    stamp = aware(book.source_time).isoformat()
+    budget = Decimal(criteria.budget)
+    ceilings = [(budget, "budget")]
+    if detail:
+        ceilings.append((detail["cap"] - detail["exposure"], "issuer"))
+        ceilings.extend((g["cap"] - g["exposure"], "group") for g in detail["groups"])
+    effective, binding = min(ceilings, key=lambda cap: cap[0])
+    cost = estimate(inputs.terms, lots=1, fee_pct=fee, budget=effective, asks=ask_levels(book))
     lot = cost["selected"]
     if not lot:
         raise EstimateError("insufficient_depth")
-    if lot["total"] is None:
-        raise EstimateError("unknown_fee")
     limit, maximum = cost["limited_by"], cost["maximum"]["lots"]
     if detail:
         detail["after_lot"] = detail["exposure"] + lot["total"]
+        for group in detail["groups"]:
+            group["after_lot"] = group["exposure"] + lot["total"]
         if detail["after_lot"] > detail["cap"]:
-            return dict(reason="issuer_limit", book_at=cost["book_at"])
-        if not book or aware(book.source_time).isoformat() != cost["book_at"]:
-            raise EstimateError("stale_book")
-        reason = corporate.liquidity(book, cost, criteria.corporate, detail)
+            raise EstimateError("issuer_limit")
+        if any(group["after_lot"] > group["cap"] for group in detail["groups"]):
+            raise EstimateError("group_limit")
+        reason = corporate.liquidity(book, lot, inputs.terms.tick, criteria.corporate, detail)
         if reason:
-            return dict(reason=reason, book_at=cost["book_at"])
+            raise EstimateError(reason)
         if maximum >= detail["ask_size"]:
             limit, maximum = "best_ask", detail["ask_size"]
-        elif effective < budget and limit == "budget":
-            limit = "issuer"
+        elif limit == "budget":
+            limit = binding
     if lot["remaining"] < 0:
-        return dict(reason="over_budget", book_at=cost["book_at"])
-    result = cost["yield_to_maturity"]
+        raise EstimateError("over_budget")
+    result = maturity_return(lot, payments, inputs.settlement, inputs.terms.face, snap.maturity_date, snap.next_coupon)
     if result["annual_pct"] is None:
         raise EstimateError(result["reason"] or "incomplete_schedule")
     if result["annual_pct"] < Decimal(criteria.min_annual_pct):
-        return dict(reason="below_minimum", book_at=cost["book_at"])
+        raise EstimateError("below_minimum")
     return dict(name=issue.name, secid=issue.secid, isin=issue.isin, board=issue.board,
-                maturity=issue.registry_maturity, settlement=cost["settlement_date"],
+                maturity=issue.registry_maturity, settlement=inputs.settlement.isoformat(),
                 ask_pct=lot["levels"][0]["price_pct"], total=lot["total"], accrued=lot["accrued"],
                 fee=lot["fee"], remaining=budget - lot["total"], annual_pct=result["annual_pct"],
-                profit=result["profit"], book_at=cost["book_at"], max_lots=maximum,
+                profit=result["profit"], book_at=stamp, max_lots=maximum,
                 limited_by=limit, corporate=detail)
 
 
@@ -149,16 +154,15 @@ def rank(rows, goal):
     return sorted(rows, key=priority)
 
 
-def compare(session, market, criteria):
+def run_comparison(session, market, scenarios, page, account_revision=None):
+    """Build a union before pagination, then read each book and payment schedule only once."""
     settings, at = market.settings, now()
     today = at.astimezone(MOSCOW).date()
-    horizon = day(criteria.maturity_by)
-    if (not horizon or horizon <= today or Decimal(criteria.budget) <= 0 or
-            Decimal(criteria.min_annual_pct) < -100 or
-            (criteria.fee_pct is not None and Decimal(criteria.fee_pct) > 100)):
+    if not all(rule.valid_on(today) for rule in scenarios):
         return dict(error="invalid_limits")
-    limits = criteria.corporate
-    board = corporate.BOARD if limits else BOARD
+    horizon = max(day(rule.maturity_by) for rule in scenarios)
+    is_corporate = scenarios[0].corporate is not None
+    board = corporate.BOARD if is_corporate else BOARD
     registry = session.get(SyncState, state_key("registry", board=board))
     if (not fresh(registry, settings.registry_ttl_seconds, at) or registry.result != "success"
             or registry.incomplete or aware(registry.last_success) > at):
@@ -168,89 +172,139 @@ def compare(session, market, criteria):
     held = active_positions(session, settings, at)
     if held is None:
         return dict(error="positions")
-    fee, source = (purchase_fee(session, settings, board) if criteria.fee_pct is None else
-                   (Decimal(criteria.fee_pct), "manual"))
-    if fee is None:
-        return dict(error="unknown_fee")
+    if account_revision:
+        account = current_profile(session, settings)
+        if not account or account.revision != account_revision:
+            return dict(error="account_changed")
+    tariff = purchase_fee(session, settings, board) if any(s.fee_pct is None for s in scenarios) else None
+    results = []
+    for rule in scenarios:
+        fee, source = tariff if rule.fee_pct is None else (Decimal(rule.fee_pct), "manual")
+        if fee is None:
+            return dict(error="unknown_fee")
+        results.append(dict(matches=[], rejected=[], reserve=Decimal(rule.budget), fee_pct=fee, fee_source=source))
 
-    rejected, skipped, details = [], {}, {}
-    if limits:
-        totals = corporate.exposures(session, settings)
-        if totals is None:
+    skipped, turnover, outside = {}, {}, []
+    if is_corporate:
+        portfolio = corporate.exposures(session, settings)
+        if portfolio is None:
             return dict(error="issuer_unknown")
         turnover, response = market.corporate.turnover(market, at)
         if response:
             return response
-        eligible, skipped = corporate.universe(session, today, horizon, held, FIXED, limits, turnover)
+        eligible, skipped = corporate.universe(session, today, horizon, held, FIXED, scenarios, turnover)
     else:
-        eligible, rejected = screen(session, today, horizon, held)
-    start = criteria.page * GROUP
+        eligible, outside = screen(session, today, horizon, held)
+    start = page * GROUP
     if start and start >= len(eligible):
         return dict(error="page_changed")
     group = eligible[start:start + GROUP]
-    count = len(group)
-    if limits:
+    if is_corporate:
         entries, response = market.corporate.group_ratings(market, group, at)
         if response:
             return response
-        for issue in group:
-            detail, reason = corporate.qualify(issue, limits, entries[issue.isin, issue.issuer_inn],
-                                               turnover, totals)
+
+    candidates = {}
+    for issue in group:
+        checks = []
+        for rule, result in zip(scenarios, results):
+            reason = corporate.prefilter(issue, rule, turnover.get((issue.secid, issue.isin)))
+            detail = None
+            if is_corporate and not reason:
+                detail, reason = corporate.qualify(issue, rule.corporate, entries[issue.isin, issue.issuer_inn],
+                                                   turnover, portfolio)
             if reason:
-                rejected.append(dict(secid=issue.secid, name=issue.name, reason=reason, corporate=detail))
+                result["rejected"].append(dict(secid=issue.secid, name=issue.name, reason=reason, corporate=detail))
             else:
-                details[issue.secid] = detail
-        group = [issue for issue in group if issue.secid in details]
-    # Finish slower ISS requests before asking for any short-lived BCS price.
+                checks.append((rule, result, detail))
+        if checks:
+            candidates[issue] = checks
+
+    # Complete the slower MOEX refresh before starting the short-lived BCS snapshots.
     waiting = 0
     if settings.market_auto_sync:
-        for issue in group:
-            key = issue.secid, board
-            if market.request_card(*key) or market.is_pending(*key):
+        for issue in candidates:
+            if market.request_card(issue.secid, board) or market.is_pending(issue.secid, board):
                 waiting += 1
     if waiting:
-        return dict(pending="market", waiting=waiting, count=len(group))
+        return dict(pending="market", waiting=waiting, count=len(candidates))
 
-    valid, deadlines = [], []
+    quotes, deadlines = [], []
     for issue in group:
-        detail = details.get(issue.secid)
-        try:
-            row = price_one(session, settings, issue, criteria, at, detail)
-        except EstimateError as exc:
-            rejected.append(dict(secid=issue.secid, name=issue.name, reason=str(exc), corporate=detail))
-            if detail and "ask" in detail:
-                deadlines.append(aware(session.get(AskSnapshot, (issue.secid, board)).source_time) + TTL)
+        checks = candidates.get(issue)
+        item = dict(secid=issue.secid, name=issue.name, isin=issue.isin, board=board, book_at=None, ask_pct=None)
+        quotes.append(item)
+        if not checks:
             continue
-        if row is None:
+        try:
+            quote = load_quote(session, settings, issue, at)
+        except EstimateError as exc:
+            for _, result, detail in checks:
+                result["rejected"].append(dict(secid=issue.secid, name=issue.name, reason=str(exc), corporate=detail))
+            continue
+        if quote is None:
             waiting += 1
             continue
-        deadlines.append(datetime.fromisoformat(row["book_at"]) + TTL)
-        if "reason" in row:
-            rejected.append(dict(secid=issue.secid, name=issue.name, reason=row["reason"], corporate=detail))
-        else:
-            valid.append(row)
+        book = quote[0].book
+        stamp = aware(book.source_time)
+        deadlines.append(stamp + TTL)
+        item["book_at"] = stamp.isoformat()
+        for rule, result, detail in checks:
+            try:
+                row = price_one(quote, rule, result["fee_pct"], detail)
+            except EstimateError as exc:
+                result["rejected"].append(dict(secid=issue.secid, name=issue.name, reason=str(exc),
+                                               book_at=item["book_at"], corporate=detail))
+            else:
+                result["matches"].append(row)
+                item["ask_pct"] = row["ask_pct"]
     if waiting:
-        return dict(pending="books", waiting=waiting, count=len(group))
+        return dict(pending="books", waiting=waiting, count=len(candidates))
     finished = now()
     expires = min(deadlines, default=None)
     if expires and expires <= finished:
         return dict(error="expired")
+    for rule, result in zip(scenarios, results):
+        result["matches"] = rank(result["matches"], rule.goal)
     return dict(as_of=finished.isoformat(), expires_at=expires.isoformat() if expires else None,
-                matches=rank(valid, criteria.goal), rejected=rejected, available=len(eligible),
-                skipped=skipped, offset=start, count=count, reserve=Decimal(criteria.budget),
-                fee_pct=fee, fee_source=source)
+                scenarios=results, quotes=quotes, available=len(eligible), outside=outside,
+                skipped=skipped, offset=start, count=len(group))
+
+
+def compare(session, market, criteria):
+    # Keep the original single-scenario API for existing clients.
+    data = run_comparison(session, market, [criteria], criteria.page)
+    if "scenarios" in data:
+        data.update(data.pop("scenarios")[0])
+        data["rejected"] = data.pop("outside") + data["rejected"]
+    return data
+
+
+def comparison_response(result):
+    result["execution_ready"] = False
+    return JSONResponse(jsonable_encoder(result, custom_encoder={Decimal: lambda v: format(v, "f")}),
+                        status_code=202 if result.get("pending") else 200)
 
 
 def selection_router(market):
     router = APIRouter()
+    router.include_router(rules_router(market))
 
     @router.post("/api/portfolio/bond-selection")
     def select_bonds(request: Request, criteria: Criteria):
         require_auth(market.engine, request, market.settings.portfolio_access, write=True)
         with Session(market.engine) as session, session.begin():
             result = compare(session, market, criteria)
-        result["execution_ready"] = False
-        return JSONResponse(jsonable_encoder(result, custom_encoder={Decimal: lambda v: format(v, "f")}),
-                            status_code=202 if result.get("pending") else 200)
+        return comparison_response(result)
+
+    @router.post("/api/portfolio/bond-selection/compare")
+    def compare_bonds(request: Request, data: Comparison):
+        require_auth(market.engine, request, market.settings.portfolio_access, write=True)
+        with Session(market.engine) as session, session.begin():
+            result = run_comparison(session, market, [s.criteria for s in data.scenarios], data.page,
+                                    data.account_revision)
+        for scenario, row in zip(data.scenarios, result.get("scenarios", [])):
+            row["name"] = scenario.name
+        return comparison_response(result)
 
     return router

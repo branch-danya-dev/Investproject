@@ -108,6 +108,20 @@ td small { display: block; font-size: 11px; }
 .selection dd, .selection dt { font-size: 13px; }
 .selection .reserve { background: color-mix(in srgb, var(--accent) 8%, var(--panel)); padding: 10px; border-radius: 8px; }
 .selection-nav { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.selection .scenario-nav { border-top: 1px solid var(--border); padding-top: 14px; }
+.selection button { max-width: 100%; overflow-wrap: anywhere; }
+.rule-library { margin: 14px 0 18px; padding: 1px 14px 6px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.issuer-groups { grid-column: 1 / -1; margin: 4px 0; padding: 12px 0; border-block: 1px solid var(--border); font-size: 14px; }
+.issuer-groups fieldset { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr)); min-width: 0; border: 1px solid var(--border); border-radius: 10px; margin: 12px 0 0; padding: 12px; }
+.issuer-groups legend { font-weight: 600; padding: 0 6px; }
+.issuer-members { min-width: 0; grid-column: 1 / -1; display: grid; gap: 8px; }
+.issuer-members p { margin: 0; }
+.issuer-members button { text-align: left; }
+.scenario-matrix { max-width: 100%; }
+.scenario-matrix caption { text-align: left; font-weight: 600; padding: 8px 0; }
+.scenario-matrix table { width: 100%; table-layout: auto; }
+.scenario-matrix th, .scenario-matrix td { min-width: 145px; max-width: 245px; white-space: normal; vertical-align: top; text-align: left; overflow-wrap: anywhere; font-size: 13px; }
+.scenario-matrix td b { color: var(--accent); }
 @media (max-width: 520px) {
   .selection { padding: 12px; }
   .selection .market-form { grid-template-columns: minmax(0, 1fr); }

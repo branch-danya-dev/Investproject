@@ -90,6 +90,13 @@ class Control(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class SelectionLibrary(Base):
+    __tablename__ = "portfolio_selection_rules"
+    account_tag: Mapped[str] = mapped_column(String(64), primary_key=True)
+    revision: Mapped[str] = mapped_column(String(32))
+    rules: Mapped[list[dict]] = mapped_column(JSON)
+
+
 class FeeProfile(Base):
     __tablename__ = "portfolio_fee_profile"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

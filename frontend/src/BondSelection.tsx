@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { dateLabel } from './eventFormat';
 import { fixedAmount } from './portfolioFormat';
 import { formatted, rateLabel } from './bondScenario';
-import { agencies, blankLimits, criteria, gradeLabel, grades, reasonLabel, remainingSeconds, spreadLabel,
+import { IssuerGroups, RuleLibrary, type SelectionRequest } from './SelectionRules';
+import { agencies, blankLimits, compareInput, gradeLabel, grades, reasonLabel, remainingSeconds, spreadLabel,
   type CorporateInputs, type SelectionInputs } from './selection';
 
 type Credit = {
   issuer: string; inn: string; agency: string; rating: string | null; published: string | null; checked_at: string;
   turnover: string; trades: number; turnover_at: string; bid?: string; ask?: string; bid_size?: number; ask_size?: number;
+  groups?: { name: string; exposure: string | null; cap: string; after_lot?: string }[];
   spread_pct?: string; exposure?: string; cap?: string; after_lot?: string;
 };
 type Issue = { secid: string; name: string; corporate?: Credit | null };
@@ -16,19 +18,22 @@ type Match = Issue & {
   accrued: string; fee: string; remaining: string; annual_pct: string; profit: string;
   book_at: string; max_lots: number; limited_by: string;
 };
+type Rejected = Issue & { reason: string };
+type Outcome = { name: string; matches: Match[]; rejected: Rejected[]; reserve: string; fee_pct: string; fee_source: string };
 type Comparison = {
-  skipped: Record<string, number>;
-  as_of: string; expires_at: string | null; matches: Match[]; rejected: (Issue & { reason: string })[];
-  available: number; offset: number; count: number; reserve: string; fee_pct: string; fee_source: string;
+  skipped: Record<string, number>; outside: Rejected[];
+  quotes: (Issue & { book_at: string | null; ask_pct: string | null })[];
+  as_of: string; expires_at: string | null; scenarios: Outcome[];
+  available: number; offset: number; count: number;
 };
 type Response = Comparison | { error: string } | { pending: string; waiting: number; count: number };
 type Props = {
-  request: (path: string, method: string, body: object, signal: AbortSignal) => Promise<Response>;
+  request: SelectionRequest; account: string | null;
   onFailure: (error: unknown) => void; investor: boolean; revision: string;
 };
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' });
 const limits: Record<string, string> = { depth: 'предел стакана', budget: 'предел бюджета', issuer: 'лимит эмитента',
-  best_ask: 'объём по лучшей цене' };
+  group: 'лимит группы', best_ask: 'объём по лучшей цене' };
 const phases: Record<string, string> = { turnover: 'Проверяем оборот MOEX', ratings: 'Проверяем рейтинги выпусков в базе ЦБ',
   market: 'Загружаем графики MOEX', books: 'Получаем стаканы БКС' };
 
@@ -42,6 +47,8 @@ function CreditInfo({ data: c }: { data: Credit }) {
       {' · '}спред <b>{spreadLabel(c.spread_pct)}</b></p>}
     {c.exposure && c.cap && <p>Оценка облигаций эмитента {fixedAmount(c.exposure)}
       {c.after_lot && ' · с новым лотом ' + fixedAmount(c.after_lot)} · лимит {fixedAmount(c.cap)}</p>}
+    {c.groups?.map(g => <p key={g.name}>Группа «{g.name}» · {fixedAmount(g.exposure)}
+      {g.after_lot && ' · с новым лотом ' + fixedAmount(g.after_lot)} · лимит {fixedAmount(g.cap)}</p>)}
   </>;
 }
 
@@ -66,9 +73,38 @@ function Option({ item }: { item: Match }) {
   </article>;
 }
 
-export function BondSelection({ request, onFailure, investor, revision }: Props) {
-  const [values, setValues] = useState<SelectionInputs>({ budget: '', maturity: '', goal: '', minimum: '', fee: '' });
-  const [result, setResult] = useState<Comparison | null>(null);
+function ScenarioTable({ result, select, active }: { result: Comparison; select: (v: number) => void; active: number }) {
+  return <div className="table-scroll scenario-matrix">
+    <table><caption>Одни и те же стаканы БКС для всех сценариев</caption>
+      <thead><tr><th>Выпуск и цена</th>{result.scenarios.map((r, i) => <th key={r.name}>
+        <button aria-pressed={i === active} onClick={() => select(i)}>{r.name}</button>
+        <p>{fixedAmount(r.reserve)} · комиссия {formatted(r.fee_pct)}%</p>
+      </th>)}</tr></thead>
+      <tbody>{result.quotes.map(q => <tr key={q.secid}>
+        <th scope="row">{q.name}<p className="muted">{q.secid}</p>
+          {q.ask_pct && <p>{formatted(q.ask_pct)}% номинала</p>}
+          {q.book_at && <p>{clock(q.book_at)} МСК</p>}</th>
+        {result.scenarios.map(r => {
+          const index = r.matches.findIndex(m => m.secid === q.secid);
+          const m = r.matches[index];
+          return <td key={r.name}>{m ? <>
+            <b>№{index + 1} · {rateLabel(m.annual_pct)}</b>
+            <p>Лот {fixedAmount(m.total)}</p><p>До {m.max_lots} лот. · {limits[m.limited_by] || 'предел расчёта'}</p>
+          </> : reasonLabel(r.rejected.find(item => item.secid === q.secid)?.reason || '')}</td>;
+        })}</tr>)}</tbody>
+    </table>
+  </div>;
+}
+
+const empty: SelectionInputs = { budget: '', maturity: '', goal: '', minimum: '', fee: '' };
+
+export function BondSelection({ request, onFailure, investor, revision, account }: Props) {
+  const [inputs, setInputs] = useState<SelectionInputs[]>([empty]);
+  const [active, setActive] = useState(0);
+  const values = inputs[active];
+  const [comparison, setResult] = useState<Comparison | null>(null);
+  const result = comparison && { ...comparison, ...comparison.scenarios[active],
+    rejected: [...comparison.outside, ...comparison.scenarios[active].rejected] };
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState('');
   const [pending, setPending] = useState(false);
@@ -89,13 +125,33 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
     if (!result?.expires_at) return;
     const id = window.setInterval(() => setTime(Date.now()), 500);
     return () => window.clearInterval(id);
-  }, [result]);
+  }, [comparison]);
 
+  const lastAccount = useRef(account);
+  useEffect(() => {
+    if (account) {
+      if (lastAccount.current && lastAccount.current !== account) {
+        setInputs([empty]); setActive(0); setPage(0);
+      }
+      lastAccount.current = account;
+    }
+  }, [account]);
   const corp = values.corporate;
-  function update<K extends keyof SelectionInputs>(field: K, value: SelectionInputs[K]) {
+  function replace(next: SelectionInputs) {
     cancel();
-    setValues(previous => ({ ...previous, [field]: value }));
+    setInputs(previous => previous.map((entry, i) => i === active ? next : entry));
     setPage(0);
+  }
+  function duplicate() {
+    cancel(); setPage(0);
+    setInputs([...inputs, { ...values, name: '' }]); setActive(inputs.length);
+  }
+  function remove() {
+    cancel(); setPage(0);
+    setInputs(inputs.filter((_, i) => i !== active)); setActive(Math.max(0, active - 1));
+  }
+  function update<K extends keyof SelectionInputs>(field: K, value: SelectionInputs[K]) {
+    replace({ ...values, [field]: value });
   }
 
   function changeLimit(key: keyof CorporateInputs, value: string) {
@@ -105,15 +161,15 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
   function start(next: number) {
     cancel();
     let body;
-    try { body = criteria(values, next); }
+    try { body = compareInput(inputs, next, account ?? lastAccount.current); }
     catch (e) { setStatus((e as Error).message); return; }
     const controller = new AbortController();
     run.current = controller;
     setPending(true); setPage(next); setStatus('Проверяем реестр и позиции…');
     const started = Date.now();
-    async function poll(input: ReturnType<typeof criteria>) {
+    async function poll(input: ReturnType<typeof compareInput>) {
       try {
-        const response = await request('/bond-selection', 'POST', input, controller.signal);
+        const response = await request('/bond-selection/compare', 'POST', input, controller.signal) as Response;
         if (controller.signal.aborted) return;
         if ('pending' in response && Date.now() - started < 360000) {
           const phase = phases[response.pending];
@@ -141,6 +197,15 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
     <div className="panel-heading"><h3 id="selection-title">Подбор облигаций</h3><span className="eyebrow">{corp ? 'TQCB' : 'ОФЗ-ПД'} · RUB</span></div>
     <p>Сравните по одному лоту рублёвых облигаций с фиксированным купоном. Исключаем уже открытые позиции.
       Бюджет задаётся для расчёта, деньги на счёте не резервируются.</p>
+    <div className="selection-nav scenario-nav">
+      {inputs.map((input, i) => <button key={i} aria-pressed={active === i} onClick={() => setActive(i)}>
+        {input.name?.trim() || 'Сценарий ' + (i + 1)}</button>)}
+      <button disabled={inputs.length >= 4} onClick={duplicate}>Копировать сценарий</button>
+      {inputs.length > 1 && <button onClick={remove}>Убрать из сравнения</button>}
+    </div>
+    <p className="muted">Скопируйте сценарий и измените условия. Можно сравнить до четырёх вариантов одного типа облигаций.</p>
+    <RuleLibrary key={account || 'none'} account={account} values={values} index={active} change={replace}
+      request={request} onFailure={onFailure}/>
     <form className="market-form" onSubmit={e => { e.preventDefault(); start(0); }}>
       <label>Тип облигаций<select value={corp ? 'corporate' : 'ofz'}
         onChange={e => update('corporate', e.target.value === 'corporate' ? blankLimits : undefined)}>
@@ -175,11 +240,14 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
         <label>Исключить эмитентов по ИНН<input placeholder="Необязательно, через запятую"
           value={corp.exclude || ''} onChange={e => changeLimit('exclude', e.target.value)} /></label>
       </>}
-      <button className="compare" type="submit" disabled={pending}>Сравнить выпуски</button>
+      {corp && <IssuerGroups key={active} request={request} onFailure={onFailure} groups={corp.groups || []}
+        change={groups => update('corporate', { ...corp, groups })}/>}
+      <button className="compare" type="submit" disabled={pending}>
+        {inputs.length === 1 ? 'Сравнить выпуски' : 'Сравнить сценарии (' + inputs.length + ')'}</button>
     </form>
     {corp && <p className="muted">Рейтинг выпуска по ISIN из <a href="https://ratings.cbr.ru/" target="_blank" rel="noreferrer">базы ЦБ</a> за последние 365 дней.
       Оборот MOEX может запаздывать. Спред считается от середины лучших цен БКС, объём проверяется на этих ценах.
-      Лимит по ИНН включает оценку облигаций TQCB с НКД и расходы на покупку. Риск других компаний группы не учитывается.</p>}
+      Лимит по ИНН включает оценку облигаций TQCB с НКД и расходы на покупку. Групповой лимит учитывает только указанные вами ИНН.</p>}
     <p className="muted">По три выпуска {corp ? 'по убыванию оборота до проверки рейтинга и стакана' : 'в порядке погашения'}.
       Цель задаёт сортировку внутри группы. Каждый вариант рассчитывается отдельно.</p>
     {status && <p role="status">{status}</p>}
@@ -192,6 +260,11 @@ export function BondSelection({ request, onFailure, investor, revision }: Props)
       <p className="muted">{result.available ? 'Выпуски ' + (result.offset + 1) + '–' + (result.offset + result.count) +
         ' из ' + result.available : 'В этом диапазоне нет новых выпусков для сравнения'} · {clock(result.as_of)} МСК ·
         комиссия {formatted(result.fee_pct)}% {result.fee_source === 'manual' ? 'вручную' : 'по тарифу БКС'}</p>
+      {comparison && inputs.length > 1 && (!result.expires_at || seconds > 0) && <>
+        <p className="selection-order">Общая выборка · {result.expires_at ? 'цены ещё ' + seconds + ' с' : 'без доступных цен'}</p>
+        <ScenarioTable result={comparison} select={setActive} active={active}/>
+        <p><b>Подробно · {result.name}</b></p>
+      </>}
       {result.expires_at && seconds === 0 ? <p className="payment-warning">{reasonLabel('expired')}</p> :
         result.matches.length > 0 ? <>
         <p className="selection-order">{values.goal === 'yield' ? 'Сначала выше доходность' : 'Сначала ближе погашение'} · цены ещё {seconds} с</p>

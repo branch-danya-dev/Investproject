@@ -1,10 +1,41 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { criteria, gradeLabel, reasonLabel, remainingSeconds, spreadLabel } from '../.test-build/selection.js';
+import { compareInput, criteria, gradeLabel, namedRule, reasonLabel, remainingSeconds, restoreRule, spreadLabel } from '../.test-build/selection.js';
 
 const input = { budget: '12 345,67', minimum: '9,50', fee: '', maturity: '2030-01-01', goal: 'yield' };
 
 const limits = { agency: 'expert', grade: 'AA-', turnover: '1 000 000', cap: '50 000,01', spread: '0,125', depth: '3' };
+
+const group = { name: 'Эмитенты', members: '0123456789, 1234567890', cap: '12 000,01' };
+const grouped = { ...input, name: 'А', corporate: { ...limits, groups: [group] } };
+
+test('named rules restore exact group, budget and fee without the current page or prices', () => {
+  const saved = namedRule(grouped, 0);
+  assert.deepEqual(saved.criteria.corporate.groups, [{ name: 'Эмитенты', inns: ['0123456789', '1234567890'], cap: '12000.01' }]);
+  assert.equal(saved.criteria.fee_pct, null);
+  assert.equal('page' in saved.criteria, false);
+  assert.deepEqual(namedRule(restoreRule(saved), 2), saved);
+  assert.equal(restoreRule(namedRule({ ...input, fee: '0' }, 0)).fee, '0');
+});
+
+test('group limits need a valid unique name, exact amount and distinct members', () => {
+  for (const change of [{ members: '1234567890' }, { members: '1234567890,1234567890' },
+    { members: '1234567890,abc' }, { cap: '0' }, { cap: '1,234' }, { name: ' ' }]) {
+    assert.throws(() => namedRule({ ...input, corporate: { ...limits, groups: [{ ...group, ...change }] } }, 0));
+  }
+  assert.throws(() => namedRule({ ...input, corporate: { ...limits, groups: [group, group] } }, 0));
+});
+
+test('comparison submits all scenarios together on one page with no implicit fee override', () => {
+  const data = compareInput([grouped, { ...grouped, name: 'Б', budget: '500' }], 2, 'account');
+  assert.equal(data.account_revision, 'account');
+  assert.equal(data.page, 2);
+  assert.deepEqual(data.scenarios.map(s => s.criteria.budget), ['12345.67', '500']);
+  assert.throws(() => compareInput([grouped, grouped], 0, null));
+  assert.throws(() => compareInput([grouped, input], 0, null));
+  assert.throws(() => compareInput(Array(5).fill(input), 0, null));
+  assert.equal(compareInput([input], 0, null).scenarios[0].name, 'Сценарий 1');
+});
 test('issuer exclusions preserve leading zeros and apply once per issuer', () => {
   const corporate = { ...limits, exclude: '0123456789, 1234567890 0123456789' };
   assert.deepEqual(criteria({ ...input, corporate }, 0).corporate.excluded_inns, ['0123456789', '1234567890']);

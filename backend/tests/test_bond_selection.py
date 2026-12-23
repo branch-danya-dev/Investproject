@@ -308,3 +308,171 @@ def test_issuer_exclusion_applies_to_all_issues_before_any_rating_request(corpor
     result = corporate_result(corporate_market, excluded_inns=[INN], min_turnover="0")
     assert result["available"] == 0 and result["skipped"] == {"issuer_excluded": 2}
     assert not result["matches"] and not corporate_market.pending
+
+
+LINKED = "0987654321"
+GROUP = dict(name="Первая", inns=[INN, LINKED], cap="1007.01")
+LIBRARY = PATH + "/rules"
+MULTI = PATH + "/compare"
+
+
+def named(name, **changes):
+    return dict(name=name, criteria={**INPUT, **changes})
+
+
+def test_one_snapshot_per_issue_and_shared_expiry(api, monkeypatch):
+    from app.bonds import selection
+    read, calls = selection.load_quote, []
+
+    def spy(*args):
+        calls.append(args[2].secid)
+        return read(*args)
+
+    monkeypatch.setattr(selection, "load_quote", spy)
+    rules = [named("A"), named("B", fee_pct="0", goal="maturity"), named("C", budget="0.01"),
+             named("D", maturity_by=(TODAY + timedelta(days=366)).isoformat())]
+    response = api.post(MULTI, json=dict(scenarios=rules))
+    data = response.json()
+    assert response.status_code == 200 and not data["execution_ready"] and data["count"] == 2
+    assert calls == ["EARLY", "LATER"]
+    stamps = {q["secid"]: q["book_at"] for q in data["quotes"]}
+    assert datetime.fromisoformat(data["expires_at"]) == min(map(datetime.fromisoformat, stamps.values())) + timedelta(seconds=30)
+    a, b, c, d = data["scenarios"]
+    assert a["matches"][0]["secid"] == "LATER" and b["matches"][0]["secid"] == "EARLY"
+    assert a["matches"][1]["total"] == "1006.01" and b["matches"][0]["total"] == "1005.00"
+    assert all(m["book_at"] == stamps[m["secid"]] for result in (a, b, c, d)
+               for m in result["matches"] + result["rejected"] if m.get("book_at"))
+    assert not c["matches"] and [r["reason"] for r in c["rejected"]] == ["over_budget"] * 2
+    assert d["rejected"][0]["reason"] == "horizon" and len(d["matches"]) == 1
+
+
+def test_common_pending_and_partial_book_failure(api, db):
+    with Session(db) as s, s.begin():
+        s.delete(s.get(AskSnapshot, ("EARLY", BOARD)))
+    body = dict(scenarios=[named("A"), named("B")])
+    for _ in range(2):
+        response = api.post(MULTI, json=body)
+        assert response.status_code == 202 and response.json()["waiting"] == 1
+        assert "scenarios" not in response.json()
+    with Session(db) as s, s.begin():
+        book = s.get(AskSnapshot, ("EARLY", BOARD))
+        book.error, book.finished_at = "stale_book", now()
+    data = api.post(MULTI, json=body).json()
+    for result in data["scenarios"]:
+        assert result["rejected"][0]["reason"] == "stale_book"
+        assert [m["secid"] for m in result["matches"]] == ["LATER"]
+
+
+def test_limits_intersect_and_apply_to_maximum_lots(corporate_market):
+    second = dict(name="Вторая", inns=[INN, "3333333333"], cap="2000")
+    result = corporate_result(corporate_market, groups=[second, GROUP])
+    row, = result["matches"]
+    assert row["limited_by"] == "group" and row["max_lots"] == 1
+    assert all(g["after_lot"] == D("1007.01") for g in row["corporate"]["groups"])
+    result = corporate_result(corporate_market, groups=[{**GROUP, "cap": "1007.00"}])
+    assert not result["matches"] and result["rejected"][0]["reason"] == "group_limit"
+    result = corporate_result(corporate_market, groups=[{**GROUP, "cap": "5000"}])
+    assert result["matches"][0]["limited_by"] == "issuer"
+
+
+def add_position(s, ticker, key, mode):
+    s.add(Position(key=key, ticker=ticker, board="TQCB", settlement=mode, instrument_type="BOND",
+                   exchange="MOEX", quantity=D(1), locked_sell=0, locked_buy=0,
+                   locked_sell_value=0, locked_buy_value=0))
+    snap = s.get(Snapshot, (ticker, "TQCB"))
+    snap.last_price_pct, snap.source_time = D("90"), now().isoformat()
+
+
+def test_excluded_related_position_consumes_limit_and_unknown_blocks_only_group(db, corporate_market):
+    with Session(db) as s, s.begin():
+        s.get(Instrument, (OTHER, "TQCB")).issuer_inn = LINKED
+        add_position(s, OTHER, "related", "T1")
+    group = dict(GROUP, cap="1912.01")
+    result = corporate_result(corporate_market, groups=[group], excluded_inns=[LINKED])
+    record = result["matches"][0]["corporate"]
+    assert record["exposure"] == 0 and record["groups"][0]["exposure"] == D("905.00")
+    assert record["groups"][0]["after_lot"] == D("1912.01")
+    result = corporate_result(corporate_market, groups=[dict(group, cap="1912")], excluded_inns=[LINKED])
+    assert result["rejected"][0]["reason"] == "group_limit"
+    with Session(db) as s, s.begin():
+        s.get(Position, "related").locked_buy = 1
+    assert corporate_result(corporate_market, groups=[group])["rejected"][0]["reason"] == "group_unknown"
+    assert len(corporate_result(corporate_market)["matches"]) == 1
+
+
+def test_group_never_mixes_settlement_modes_across_issuers(db, corporate_market):
+    third = "RU0000000003"
+    with Session(db) as s, s.begin():
+        s.get(Instrument, (OTHER, "TQCB")).issuer_inn = LINKED
+        add_bond(s, third, 2, "98", board="TQCB", issuer_inn=INN, issuer_name="A", security_type="exchange_bond")
+        s.flush()
+        add_position(s, OTHER, "a", "T0")
+        add_position(s, third, "b", "T1")
+    result = corporate_result(corporate_market, groups=[dict(GROUP, cap="4000")])
+    assert result["rejected"][0]["reason"] == "group_unknown"
+
+
+def test_union_keeps_corporate_issues_filtered_by_one_scenario(corporate_market, db):
+    from app.bonds.selection import run_comparison
+    rules = [Criteria(**INPUT, corporate=dict(LIMITS, min_turnover="0", groups=[GROUP])),
+             Criteria(**INPUT, corporate=dict(LIMITS, excluded_inns=[INN])), Criteria(**INPUT, corporate=LIMITS)]
+    with Session(db) as s:
+        data = run_comparison(s, corporate_market, rules, 0)
+    a, b, c = data["scenarios"]
+    assert data["count"] == 2 and len(a["matches"]) == 2
+    assert [r["reason"] for r in b["rejected"]] == ["issuer_excluded"] * 2
+    assert c["rejected"][0]["reason"] == "turnover"
+    assert c["matches"][0]["book_at"] == a["matches"][0]["book_at"]
+
+
+@pytest.mark.parametrize("groups", [
+    [dict(GROUP, inns=[INN, INN])], [dict(GROUP, inns=[INN])], [dict(GROUP, inns=[INN, "bad"])],
+    [dict(GROUP, cap="0")], [dict(GROUP, cap="1.001")], [dict(GROUP, name=" ")],
+    [GROUP, dict(GROUP, name="первая")], [dict(GROUP, cap=1000.0)]
+])
+def test_invalid_groups(api, groups):
+    assert api.post(PATH, json={**INPUT, "corporate": {**LIMITS, "groups": groups}}).status_code == 422
+
+
+def test_batch_validation_and_access(api):
+    for rules in [[], [named("A"), named("a")], [named(str(i)) for i in range(5)],
+                  [named("A"), named("B", corporate=LIMITS)], [named("A", page=2)]]:
+        assert api.post(MULTI, json=dict(scenarios=rules)).status_code == 422
+    for route in [LIBRARY, PATH + "/issuers"]:
+        assert api.get(route, headers={"x-portfolio-request": ""}).status_code == 401
+    assert api.post(MULTI, json=dict(scenarios=[named("a")]), headers={"origin": "http://other.invalid"}).status_code == 403
+    assert api.get(LIBRARY).json()["error"] == "account_changed"
+
+
+def test_rules_roundtrip_concurrent_update_and_account_separation(api, db):
+    with Session(db) as s, s.begin():
+        s.add(FeeProfile(id=1, revision="a" * 32, account_tag="private-account", checked_at=now()))
+    data = api.get(LIBRARY).json()
+    assert data["rules"] == [] and data["revision"] is None
+    rule = named("Personal", corporate=dict(LIMITS, groups=[GROUP]), fee_pct=None)
+    body = dict(account_revision=data["account_revision"], revision=None, action="save", **rule)
+    assert api.post(LIBRARY, json=body, headers={"origin": "http://foreign.invalid"}).status_code == 403
+    assert api.post(LIBRARY, json={**body, "secret": "forbidden"}).status_code == 422
+    response = api.post(LIBRARY, json=body)
+    assert response.headers["cache-control"] == "no-store" and "private-account" not in response.text
+    saved = response.json()
+    assert saved["rules"][0]["criteria"]["corporate"]["groups"] == [GROUP]
+    assert saved["rules"][0]["criteria"]["fee_pct"] is None and saved["revision"]
+    assert api.get(LIBRARY).json() == saved
+    assert api.post(LIBRARY, json=body).json()["error"] == "rules_changed"
+    body.update(revision=saved["revision"], criteria=INPUT)
+    updated = api.post(LIBRARY, json=body).json()
+    assert len(updated["rules"]) == 1 and updated["revision"] != saved["revision"]
+    remove = dict(action="delete", name=rule["name"], account_revision="a" * 32, revision=updated["revision"])
+    with Session(db) as s, s.begin():
+        account = s.get(FeeProfile, 1)
+        account.revision, account.account_tag = "b" * 32, "other-account"
+    assert api.get(LIBRARY).json()["rules"] == []
+    assert api.post(LIBRARY, json=remove).json()["error"] == "account_changed"
+    assert api.post(MULTI, json=dict(account_revision="a" * 32, scenarios=[named("A")])).json()["error"] == "account_changed"
+    with Session(db) as s, s.begin():
+        account = s.get(FeeProfile, 1)
+        account.revision, account.account_tag = "c" * 32, "private-account"
+    assert len(api.get(LIBRARY).json()["rules"]) == 1
+    assert api.post(LIBRARY, json=dict(remove, account_revision="c" * 32)).json()["rules"] == []
+    assert api.get(LIBRARY).json()["revision"] is None

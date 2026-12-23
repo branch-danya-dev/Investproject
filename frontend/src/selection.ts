@@ -4,15 +4,32 @@ export const grades = ['AAA', 'AA+', 'AA', 'AA-', 'A+', 'A', 'A-', 'BBB+', 'BBB'
 export function gradeLabel(agency: string, grade: string) {
   return ({ acra: grade + '(RU)', expert: 'ru' + grade, ncr: grade + '.ru', nra: grade + '|ru|' })[agency];
 }
+export type GroupInputs = { name: string; members: string; cap: string };
 export type CorporateInputs = {
   agency: string; grade: string; turnover: string; depth: string; spread: string; cap: string; exclude?: string;
+  groups?: GroupInputs[];
 };
 export const blankLimits: CorporateInputs = { agency: '', grade: '', turnover: '', depth: '', spread: '', cap: '' };
+
+export function memberIds(text: string) {
+  return text.split(/[,;\s]+/).filter(Boolean);
+}
 
 function corporateLimits(input: CorporateInputs) {
   const money = (s: string) => s.trim().replace(/[ \u00a0\u202f]/g, '').replace(',', '.');
   const cap = money(input.cap), turnover = money(input.turnover), spread = input.spread.trim().replace(',', '.');
-  const excluded = [...new Set((input.exclude || '').split(/[,;\s]+/).filter(Boolean))];
+  const excluded = [...new Set(memberIds(input.exclude || ''))];
+  const groups = (input.groups || []).map(group => {
+    const name = group.name.trim(), inns = memberIds(group.members), amount = money(group.cap);
+    if (!name || name.length > 60) throw Error('Укажите название каждой группы эмитентов.');
+    if (inns.length < 2 || inns.length > 100 || new Set(inns).size !== inns.length || inns.some(i => !/^\d{10}$/.test(i)))
+      throw Error('Группа «' + name + '» должна содержать от 2 до 100 разных ИНН по 10 цифр.');
+    if (!/^\d{1,15}(\.\d{1,2})?$/.test(amount) || !/[1-9]/.test(amount))
+      throw Error('Введите положительный лимит для группы «' + name + '».');
+    return { name, inns, cap: amount };
+  });
+  if (groups.length > 20 || new Set(groups.map(g => g.name.toLowerCase())).size !== groups.length)
+    throw Error('Задайте до 20 групп с разными названиями.');
   if (excluded.length > 100 || excluded.some(inn => !/^\d{10}$/.test(inn)))
     throw Error('Укажите до 100 ИНН эмитентов по 10 цифр, разделяя их запятой.');
   if (!Object.hasOwn(agencies, input.agency) || !grades.includes(input.grade))
@@ -24,7 +41,7 @@ function corporateLimits(input: CorporateInputs) {
     throw Error('Укажите положительный спред до 200%.');
   return { agency: input.agency, minimum_rating: input.grade, min_turnover: turnover,
     min_depth: Number(input.depth), max_spread_pct: spread, issuer_cap: cap,
-    ...(excluded.length ? { excluded_inns: excluded } : {}) };
+    ...(excluded.length ? { excluded_inns: excluded } : {}), ...(groups.length ? { groups } : {}) };
 }
 
 // Show an upper bound at the precision of the user's filter. A fraction above the limit stays visible.
@@ -39,7 +56,7 @@ export function spreadLabel(value: string) {
 
 export type SelectionInputs = {
   budget: string; maturity: string; minimum: string; goal: string; fee: string;
-  corporate?: CorporateInputs;
+  corporate?: CorporateInputs; name?: string;
 };
 
 export function criteria(input: SelectionInputs, page: number) {
@@ -56,11 +73,48 @@ export function criteria(input: SelectionInputs, page: number) {
     ...(input.corporate ? { corporate: corporateLimits(input.corporate) } : {}) };
 }
 
+export type SavedRule = { name: string; criteria: Omit<ReturnType<typeof criteria>, 'page'> };
+
+export function namedRule(input: SelectionInputs, index: number): SavedRule {
+  const name = input.name?.trim() || 'Сценарий ' + (index + 1);
+  if (name.length > 60) throw Error('Сократите название сценария до 60 символов.');
+  try {
+    const { page: _page, ...params } = criteria(input, 0);
+    return { name, criteria: params };
+  } catch (e) {
+    throw Error('«' + name + '» — ' + (e as Error).message);
+  }
+}
+
+export function restoreRule({ name, criteria: c }: SavedRule): SelectionInputs {
+  const v = c.corporate;
+  return { name, budget: c.budget, maturity: c.maturity_by, minimum: c.min_annual_pct, goal: c.goal, fee: c.fee_pct ?? '',
+    corporate: v ? { agency: v.agency, grade: v.minimum_rating, turnover: v.min_turnover, depth: String(v.min_depth),
+      spread: v.max_spread_pct, cap: v.issuer_cap, exclude: v.excluded_inns?.join(', ') || '',
+      groups: v.groups?.map(g => ({ name: g.name, cap: g.cap, members: g.inns.join(', ') })) } : undefined };
+}
+
+export function compareInput(inputs: SelectionInputs[], page: number, account: string | null) {
+  const scenarios = inputs.map(namedRule);
+  if (!scenarios.length || scenarios.length > 4 || new Set(scenarios.map(s => s.name.toLowerCase())).size !== scenarios.length)
+    throw Error('Для сравнения нужны от одного до четырёх сценариев с разными названиями.');
+  if (scenarios.some(s => !!s.criteria.corporate !== !!scenarios[0].criteria.corporate))
+    throw Error('Выберите один тип облигаций для всех сценариев.');
+  return { scenarios, page, account_revision: account };
+}
+
 export function remainingSeconds(expires: string, time: number) {
   return Math.max(0, Math.floor((Date.parse(expires) - time) / 1000)) || 0;
 }
 
 const messages: Record<string, string> = {
+  group_limit: 'На новый лот не хватает лимита группы.',
+  group_unknown: 'По группе нет полной оценки или различаются режимы расчётов.',
+  all_filtered: 'Выпуск не проходит начальные фильтры ни одного сценария.',
+  horizon: 'Дата погашения выходит за срок сценария.',
+  account_changed: 'Счёт пока не подтверждён или изменился. Обновите портфель.',
+  rules_changed: 'Правила изменились в другой вкладке. Загрузите список заново.',
+  rules_full: 'Сохранено 20 правил. Для нового правила удалите одно из прежних.',
   turnover_unavailable: 'Нет актуальных данных об обороте TQCB за сегодня. Проверьте время торгов.',
   market_terms: 'Нет подтверждённых торгов, стандартного лота или условий до погашения без оферт и опционов.',
   turnover: 'Оборот за день ниже порога.',

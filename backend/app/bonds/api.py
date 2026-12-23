@@ -1,5 +1,6 @@
 """Public-instrument calculator. A signed-in user can apply a saved fee profile."""
-from datetime import date
+from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
@@ -14,7 +15,7 @@ from app.bonds.math import MAX_LOTS, EstimateError, Terms, estimate
 from app.bonds.payments import MOSCOW, schedule
 from app.bonds.returns import maturity_return
 from app.integrations.moex.client import MarketError, validate_instrument
-from app.market.models import Instrument, Snapshot, SyncState
+from app.market.models import AskSnapshot, Instrument, Snapshot, SyncState
 from app.market.sync import aware, fresh, now, state_key
 from app.portfolio.auth import authenticated
 from app.portfolio.fees import purchase_fee
@@ -29,7 +30,18 @@ class Scenario(BaseModel):
     budget: str | None = Field(default=None, pattern=r"^[0-9]{1,15}(\.[0-9]{1,2})?$")
 
 
-def evaluate(session, settings, identity, scenario, *, use_profile=False):
+@dataclass(frozen=True)
+class PricingInputs:
+    instrument: Instrument
+    snapshot: Snapshot
+    terms: Terms
+    settlement: date
+    book: AskSnapshot | None
+    spec_at: datetime
+    at: datetime
+
+
+def prepare_pricing(session, settings, identity, scenario):
     at = now()
     inst = session.get(Instrument, identity, with_for_update=True)
     if inst is None:
@@ -68,6 +80,15 @@ def evaluate(session, settings, identity, scenario, *, use_profile=False):
         book = request_book(session, identity, at)
         if book is None:
             return None
+    return PricingInputs(inst, snap, terms, settlement, book, aware(spec.last_success), at)
+
+
+def evaluate(session, settings, identity, scenario, *, use_profile=False):
+    inputs = prepare_pricing(session, settings, identity, scenario)
+    if inputs is None:
+        return None
+    inst, snap, terms = inputs.instrument, inputs.snapshot, inputs.terms
+    settlement, book, at = inputs.settlement, inputs.book, inputs.at
     fee_pct, fee_source = None, "unknown"
     if scenario.fee_pct is not None:
         fee_pct, fee_source = Decimal(scenario.fee_pct), "manual"
@@ -85,7 +106,7 @@ def evaluate(session, settings, identity, scenario, *, use_profile=False):
     result.update(secid=inst.secid, board=inst.board, isin=inst.isin, source=scenario.source, fee_source=fee_source,
                   settlement_date=settlement.isoformat(), lot_size=terms.lot_size,
                   face=terms.face, accrued_per_unit=terms.accrued, tick=terms.tick,
-                  spec_at=aware(spec.last_success).isoformat(),
+                  spec_at=inputs.spec_at.isoformat(),
                   book_at=aware(book.source_time).isoformat() if book else None,
                   valid_seconds=max(0, int((aware(book.source_time) + TTL - at).total_seconds())) if book else None)
     return result

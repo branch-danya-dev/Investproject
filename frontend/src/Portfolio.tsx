@@ -156,6 +156,7 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
         <div><dt>Нереализованный результат без НКД и комиссий</dt><dd>{amount(data.profit, data.currency)}</dd></div>
       </dl>
       <BondSelection request={request} onFailure={failed} investor={data.fee_profile?.plan === 'investor'}
+        account={data.fee_profile?.revision ?? null}
         revision={[data.last_sync, data.sync_state, data.fee_profile?.revision].join('/')} />
       {data.performance && <PortfolioPerformance data={data.performance} total={data.total} cash={data.cash_total} />}
       <BondEvents data={data.corporate_events} portfolio bcs={data.bcs_calendar} />
