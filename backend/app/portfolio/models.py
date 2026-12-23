@@ -90,6 +90,17 @@ class Control(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class ReinvestmentPolicy(Base):
+    __tablename__ = "portfolio_reinvestment_policy"
+    account_tag: Mapped[str] = mapped_column(String(64), primary_key=True)
+    revision: Mapped[str] = mapped_column(String(32))
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    baseline: Mapped[str] = mapped_column(String(64))
+    settings: Mapped[dict] = mapped_column(JSON)
+    rule_digest: Mapped[str | None] = mapped_column(String(64))
+
+
 class SelectionLibrary(Base):
     __tablename__ = "portfolio_selection_rules"
     account_tag: Mapped[str] = mapped_column(String(64), primary_key=True)

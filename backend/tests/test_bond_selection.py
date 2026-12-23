@@ -1,6 +1,7 @@
 """Synthetic private selection using the real M5/M6 calculation and book queue."""
 from datetime import datetime, timedelta
 from decimal import Decimal as D
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.bonds.books import process_book
 from app.bonds.payments import MOSCOW
+from app.bonds.reinvestment import propose
 from app.bonds.selection import BOARD, FIXED, Criteria, compare, rank
 from app.config import Settings
 from app.main import create_app
@@ -476,3 +478,327 @@ def test_rules_roundtrip_concurrent_update_and_account_separation(api, db):
     assert len(api.get(LIBRARY).json()["rules"]) == 1
     assert api.post(LIBRARY, json=dict(remove, account_revision="c" * 32)).json()["rules"] == []
     assert api.get(LIBRARY).json()["revision"] is None
+
+
+@pytest.mark.parametrize("issuer_cap,group_cap,expected", [
+    ("4000", "1500", "group_limit"), ("1500", "4000", "issuer_limit"), ("4000", "4000", None),
+])
+def test_single_reinvestment_plan_uses_shared_limits(db, corporate_market, issuer_cap, group_cap, expected):
+    rule = Criteria(**{**INPUT, "budget": "4000", "corporate":
+        dict(LIMITS, min_turnover="0", issuer_cap=issuer_cap, groups=[dict(GROUP, cap=group_cap)])})
+    with Session(db) as s, s.begin():
+        s.add(FeeProfile(id=1, revision="a"*32, account_tag="test", checked_at=now()))
+        s.flush()
+        strategy = SimpleNamespace(purchase_limit="1500")
+        plan = propose(s, corporate_market, rule, strategy, {"available": D(3500), "cash": D(4000)}, "a"*32)
+    assert plan["budget"] == 3500 and plan["remaining"] + plan["total"] == 3500
+    assert len(plan["items"]) == (1 if expected else 2)
+    assert plan["total"] == D("1007.01") * len(plan["items"])
+    if expected:
+        assert plan["skipped"][0]["reason"] == expected
+    for item in plan["items"]:
+        assert item["lots"] == 1 and item["annual_pct"] > 0
+        assert all(g["after"] <= g["cap"] for g in item["impacts"])
+
+
+def test_reinvestment_distinct_issuers_share_group_limit(db, corporate_market):
+    cache = corporate_market.corporate
+    cache.ratings[OTHER, LINKED] = cache.ratings[OTHER, INN]
+    rule = Criteria(**INPUT, corporate=dict(LIMITS, min_turnover="0", groups=[dict(GROUP, cap="1800")]))
+    with Session(db) as s, s.begin():
+        s.get(Instrument, (OTHER, "TQCB")).issuer_inn = LINKED
+        s.flush()
+        plan = propose(s, corporate_market, rule, SimpleNamespace(purchase_limit="1700"),
+                       {"available": D(5000), "cash": D(5000)}, None)
+    assert plan["budget"] == 2000 and plan["outside"] == 3000
+    assert plan["total"] == D("1007.01") and plan["skipped"][0]["reason"] == "group_limit"
+
+
+def test_plan_scans_beyond_first_three_and_keeps_each_window_independent(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    strategy = SimpleNamespace(purchase_limit="1800")
+    summary = {"available": D(1700), "cash": D(2300)}
+    with Session(db) as s, s.begin():
+        for i in range(12):
+            add_bond(s, f"NEXT{i:02d}", 3, "60" if i == 5 else "99")
+        s.flush()
+        rule = Criteria(**INPUT)
+        first = propose(s, market, rule, strategy, summary, None)
+        assert first["count"] == first["page_size"] == 12 and first["universe"] == 14
+        assert first["offset"] == 0 and first["items"][0]["secid"] == "NEXT05"
+        assert first["items"][0]["units"] == 2 and first["total"] == D("1211.21")
+        second = propose(s, market, rule, strategy, summary, None, 1)
+        assert second["offset"] == 12 and second["count"] == 2 and second["budget"] == 1700
+        assert second["items"][0]["secid"] in {"NEXT10", "NEXT11"}
+        assert second["comparison"]["before"]["cash"] == 2300
+        assert propose(s, market, rule, strategy, summary, None, 2) == {"reason": "page_changed"}
+    market.close()
+    view = first["comparison"]
+    assert view["before"]["bonds"] == 0 and view["before"]["issues"] == 0
+    assert view["after"]["cash"] == D("1088.79") and view["after"]["bonds"] == D("1210")
+    assert view["after"]["total"] == D("2298.79") and view["fees"] == D("1.21")
+    assert view["after"]["units"] == 2 and view["issuers"][0]["added"] == 1210
+    assert sum(w["added"]["coupon"] for w in view["windows"]) == 200
+    assert sum(w["after"]["redemption"] for w in view["windows"]) == 2000
+
+
+def existing_bond(s):
+    row = Position(key="held", ticker="EARLY", board=BOARD, exchange="MOEX", settlement="T1",
+                   quantity=D(2), instrument_type="Bond", locked_buy=0, locked_sell=0,
+                   locked_sell_value=0, locked_buy_value=0)
+    s.add(row)
+    snap = s.get(Snapshot, ("EARLY", BOARD))
+    snap.last_price_pct = D(95)
+    snap.source_time = now().isoformat()
+    repayment = s.get(ScheduleEvent, ("EARLY", BOARD, "redemption"))
+    repayment.amount = D(800)
+    for code, days, amount in (("now", 0, "35"), ("partial", 40, "200")):
+        s.add(ScheduleEvent(secid="EARLY", board=BOARD, kind="coupon" if days == 0 else "amortization",
+                            event_key=code, event_date=(TODAY + timedelta(days=days)).isoformat(),
+                            amount=D(amount), currency="RUB", raw={}))
+    s.flush()
+    return row
+
+
+def test_before_after_held_and_new_bonds_cash_conservation_and_schedule(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        existing_bond(s)
+        result = propose(s, market, Criteria(**INPUT), SimpleNamespace(purchase_limit="900"),
+                         {"available": D(1700), "cash": D(3000)}, None)
+        assert s.scalar(select(Position)).quantity == 2
+    market.close()
+    assert len(result["items"]) == 1 and result["items"][0]["secid"] == "LATER"
+    view = result["comparison"]
+    assert not view["warnings"]
+    before, after = view["before"], view["after"]
+    assert before["bonds"] == 1910 and before["total"] == 4910
+    assert after["cash"] == D("2194.19") and after["bonds"] == 2715 and after["units"] == 3
+    assert before["total"] - after["total"] == D("0.81")
+    assert len(view["issuers"]) == 1 and view["issuers"][0]["after_pct"] == after["bond_share"]
+    months = [m for w in view["windows"] for m in w["months"]]
+    assert all(len(w["months"]) == 12 for w in view["windows"])
+    assert months[0]["before"]["total"] == 0 and months[0]["month"] == TODAY.isoformat()[:7]
+    assert sum(m["before"]["amortization"] for m in months) == 400
+    assert sum(m["before"]["redemption"] for m in months) == 1600
+    assert sum(m["before"]["coupon"] for m in months) == 200
+    assert sum(m["added"]["coupon"] for m in months) == 100
+    assert sum(m["after"]["total"] for m in months) == 3300
+    for m in months:
+        assert m["after"]["total"] == m["before"]["total"] + m["added"]["total"]
+        assert sum(e["amount"] for e in m["events"]) == m["after"]["total"]
+
+
+@pytest.mark.parametrize("fault", ["quote", "amount", "schedule", "nominal", "duplicate", "identity"])
+def test_forecast_does_not_replace_unknown_holdings_or_receipts_with_zero(db, fault):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        existing_bond(s)
+        if fault == "quote":
+            s.get(Snapshot, ("EARLY", BOARD)).source_time = None
+        elif fault == "amount":
+            s.get(ScheduleEvent, ("EARLY", BOARD, "coupon")).amount = None
+        elif fault == "schedule":
+            s.get(SyncState, "schedule:EARLY:TQOB").result = "failed"
+        elif fault == "nominal":
+            s.get(Snapshot, ("EARLY", BOARD)).nominal = D("900")
+        elif fault == "identity":
+            s.get(ScheduleEvent, ("EARLY", BOARD, "coupon")).raw = {"ISIN": "conflict"}
+        else:
+            s.add(Position(key="held2", ticker="EARLY", board=BOARD, exchange="MOEX", settlement="T0",
+                           quantity=D(1), instrument_type="Bond"))
+        s.flush()
+        result = propose(s, market, Criteria(**INPUT), SimpleNamespace(purchase_limit="900"),
+                         {"available": D(1700), "cash": D(3000)}, None)
+    market.close()
+    view = result["comparison"]
+    assert view["warnings"]
+    if fault in ("quote", "duplicate"):
+        assert view["after"]["total"] is None and view["issuers"][0]["after_pct"] is None
+    months = [m for w in view["windows"] for m in w["months"]]
+    assert sum(m["added"]["total"] for m in months) == 1100
+    if fault == "quote":
+        assert sum(m["after"]["total"] for m in months) == 3300
+    elif fault == "amount":
+        assert sum(m["after"]["coupon"] is None for m in months) == 1
+        assert sum(m["after"]["redemption"] for m in months) == 2600
+    elif fault == "nominal":
+        assert all(m["after"]["redemption"] is None for m in months)
+        assert sum(m["after"]["coupon"] for m in months) == 300
+    else:
+        assert all(m["after"]["total"] is None for m in months)
+
+
+def test_batch_worker_limits_pace_and_releases_each_book(db, monkeypatch):
+    from app.bonds.books import process_batch
+    with Session(db) as s, s.begin():
+        for i in range(14):
+            s.add(AskSnapshot(secid=f"TEST{i}", board=BOARD, requested_at=now()))
+    calls, pauses = [], []
+
+    class Broker:
+        def market_book(self, ticker, board, *, depth):
+            calls.append(ticker)
+            return {"book": {"bids": [], "asks": [{"price": D("101"), "quantity": 2}], "dateTime": now().isoformat()}}
+
+    monkeypatch.setattr("app.bonds.books.sleep", pauses.append)
+    process_batch(db, Broker())
+    assert len(set(calls)) == 12 and pauses == [0.3] * 11
+    process_batch(db, Broker())
+    assert len(set(calls)) == 14
+
+
+def scan_plan(s, market, *, goal="0", budget="1700", limit="1100", restart=False):
+    policy = SimpleNamespace(purchase_limit=limit, monthly_target=goal, search_mode="all")
+    return propose(s, market, Criteria(**{**INPUT, "budget": budget}), policy,
+                   {"available": D(budget), "cash": D("5000")}, None, restart=restart)
+
+
+def test_full_scan_uses_all_windows_and_one_budget_and_refreshes_prices(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        for i in range(23):
+            add_bond(s, f"NEW{i:02d}", 3, "39" if i == 22 else "99")
+        s.flush()
+        first = scan_plan(s, market, limit="850")
+        assert first["pending"] == "scan" and first["scan"]["checked"] == 12
+        assert first["scan"]["universe"] == 25 and "items" not in first
+        # The registry changes between polls. Never count the new issue or skip the old tail.
+        add_bond(s, "AAA", 1, "10")
+        s.get(Instrument, ("NEW11", BOARD)).active = False
+        s.flush()
+        assert scan_plan(s, market, limit="850")["scan"]["checked"] == 24
+        assert scan_plan(s, market, limit="850")["pending"] == "final"
+        s.get(AskSnapshot, ("NEW22", BOARD)).asks = [["41", 5]]
+        s.flush()
+        plan = scan_plan(s, market, limit="850")
+        assert plan["count"] == plan["universe"] == 25 and plan["scan"]["passed"] == 24
+        assert {r["secid"] for r in plan["items"]} == {"NEW22", "LATER"}
+        assert plan["items"][0]["ask_pct"] == 41
+        assert plan["total"] == D("1636.64") and plan["remaining"] == D("63.36")
+        assert len({r["secid"] for r in plan["skipped"] + plan["items"]}) == 25
+        assert next(r for r in plan["skipped"] if r["secid"] == "NEW11")["reason"] == "universe_changed"
+        s.get(Instrument, ("NEW11", BOARD)).active = True
+        s.flush()
+        assert scan_plan(s, market, limit="850", restart=True)["scan"]["universe"] == 26
+    market.close()
+
+
+def test_final_price_above_issue_limit_frees_a_slot_for_the_next_bond(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        for i in range(12):
+            add_bond(s, f"R{i:02d}", 3, "79")
+        s.flush()
+        assert scan_plan(s, market, limit="850")["pending"] == "scan"
+        assert scan_plan(s, market, limit="850")["pending"] == "final"
+        # Still fits the total budget, but a lot no longer fits the per-issue cap.
+        s.get(AskSnapshot, ("LATER", BOARD)).asks = [["90", 5]]
+        s.get(AskSnapshot, ("R11", BOARD)).asks = [["75", 5]]
+        s.flush()
+        assert scan_plan(s, market, limit="850")["pending"] == "final"
+        result = scan_plan(s, market, limit="850")
+        assert result["items"][0]["secid"] == "R11"
+        assert result["scan"]["fresh"] == 12 and result["scan"]["replacements"] == 1
+        assert {i["secid"] for i in result["skipped"] if i["reason"] == "purchase_limit"} == {"EARLY", "LATER"}
+        assert all(i["secid"].startswith("R") and i["total"] <= 850 for i in result["items"])
+        assert len(result["items"]) == 2
+    market.close()
+
+
+def test_finalists_fail_closed_and_are_replaced_without_old_quotes(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        for i in range(13):
+            add_bond(s, f"L{i}", 4, "95")
+        s.flush()
+        assert scan_plan(s, market)["pending"] == "scan"
+        assert scan_plan(s, market)["pending"] == "final"
+        s.get(AskSnapshot, ("LATER", BOARD)).error = "stale_book"
+        s.flush()
+        replacement = scan_plan(s, market)
+        assert replacement["pending"] == "final" and "items" not in replacement
+        result = scan_plan(s, market)
+        assert result["scan"]["fresh"] == 12 and result["scan"]["replacements"] == 1
+        assert not any(i["secid"] == "LATER" for i in result["items"])
+        assert any(i["secid"] == "LATER" and i["reason"] == "stale_book" for i in result["skipped"])
+    market.close()
+
+
+def extra_coupon(s, name, days, amount):
+    date = (TODAY + timedelta(days=days)).isoformat()
+    s.get(Snapshot, (name, BOARD)).next_coupon = date
+    s.add(ScheduleEvent(secid=name, board=BOARD, kind="coupon", event_key="extra", event_date=date,
+                        amount=D(amount) if amount else None, currency="RUB", raw={}))
+
+
+def test_target_diversifies_coupons_instead_of_filling_highest_yield(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        # The high-yield issue already covers one month with a single lot.
+        s.get(Instrument, ("EARLY", BOARD)).active = False
+        add_bond(s, "OTHER_MONTH", 3, "90")
+        s.flush()
+        extra_coupon(s, "LATER", 45, "120")
+        extra_coupon(s, "OTHER_MONTH", 90, "50")
+        s.flush()
+        kwargs = dict(limit="1900", budget="1800")
+        assert scan_plan(s, market, **kwargs)["pending"] == "final"
+        base = scan_plan(s, market, **kwargs)
+        assert len(base["items"]) == 1 and base["items"][0]["lots"] == 2
+        assert scan_plan(s, market, goal="50", **kwargs)["pending"] == "final"
+        plan = scan_plan(s, market, goal="50", **kwargs)
+        assert [i["lots"] for i in plan["items"]] == [1, 1]
+        assert plan["total"] == D("1711.72")
+        goal = plan["comparison"]["coupon_goal"]
+        assert goal["covered_before"] == 0 and goal["covered_after"] == 2
+        assert len(goal["months"]) == 12 and goal["months"][0]["month"] != TODAY.isoformat()[:7]
+        assert goal["gap_before"] == 600 and goal["gap_after"] == 500
+        assert sum(m["added"] for m in goal["months"]) == 170
+    market.close()
+
+
+def test_coupon_goal_excludes_capital_and_uses_existing_coupons(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        existing_bond(s)
+        extra_coupon(s, "EARLY", 40, "30")
+        extra_coupon(s, "LATER", 40, "120")
+        add_bond(s, "GAP", 3, "90")
+        s.flush()
+        extra_coupon(s, "GAP", 90, "50")
+        s.flush()
+        assert scan_plan(s, market, goal="50", budget="950")["pending"] == "final"
+        result = scan_plan(s, market, goal="50", budget="950")
+        assert result["items"][0]["secid"] == "GAP"
+        goal = result["comparison"]["coupon_goal"]
+        with_payment = next(m for m in goal["months"] if m["month"] == (TODAY + timedelta(days=40)).isoformat()[:7])
+        assert with_payment["before"] == 60 and with_payment["gap"] == 0
+        assert goal["covered_after"] == goal["covered_before"] + 1
+        s.get(ScheduleEvent, ("EARLY", BOARD, "extra")).amount = None
+        s.flush()
+        blocked = scan_plan(s, market, goal="50", budget="950")
+        assert blocked["reason"] == "coupon_data" and "items" not in blocked
+        assert blocked["comparison"]["coupon_goal"]["gap_before"] is None
+    market.close()
+
+
+def test_goal_allocation_combines_lots_and_applies_group_limit_once(db, corporate_market):
+    rule = Criteria(**{**INPUT, "budget": "4000", "corporate":
+        dict(LIMITS, min_turnover="0", issuer_cap="4000", groups=[dict(GROUP, cap="3050")])})
+    strategy = SimpleNamespace(search_mode="all", monthly_target="50", purchase_limit="2200")
+    with Session(db) as s, s.begin():
+        for i, symbol in enumerate((CORP, OTHER)):
+            stamp = (TODAY + timedelta(days=45 + i * 44)).isoformat()
+            s.get(Snapshot, (symbol, "TQCB")).next_coupon = stamp
+            s.add(ScheduleEvent(secid=symbol, board="TQCB", kind="coupon", event_key="extra",
+                                event_date=stamp, amount=D(50), currency="RUB", raw={}))
+        s.flush()
+        args = s, corporate_market, rule, strategy, {"available": D(4000), "cash": D(4000)}, None
+        assert propose(*args)["pending"] == "final"
+        plan = propose(*args)
+        assert sorted(i["lots"] for i in plan["items"]) == [1, 2]
+        assert len(plan["items"]) == len(set(i["isin"] for i in plan["items"]))
+        assert plan["total"] <= 3050 and plan["items"][-1]["impacts"][-1]["after"] == plan["total"]
+        assert all(i["total"] <= 2200 for i in plan["items"])
+        assert plan["comparison"]["coupon_goal"]["covered_after"] >= 2

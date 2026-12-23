@@ -7,7 +7,7 @@ from time import sleep, monotonic
 from sqlalchemy.orm import Session
 from sqlalchemy import select
 from app.config import Settings
-from app.bonds.books import process_book
+from app.bonds.books import process_batch
 from app.db import make_engine
 from app.integrations.bcs.client import BcsReadOnly
 from app.market.sync import Synchronizer, aware, now
@@ -86,7 +86,7 @@ def main():
                     tick(engine, settings, broker, startup=startup)
                     startup = False
                 except Exception: print("portfolio_worker_retry", flush=True)
-                try: process_book(engine, broker)
+                try: process_batch(engine, broker)
                 except Exception: print("book_worker_retry", flush=True)
                 if settings.market_auto_sync and monotonic() >= next_market:
                     try: refresh_owned_market(engine, settings)
