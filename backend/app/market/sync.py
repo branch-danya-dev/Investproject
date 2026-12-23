@@ -133,6 +133,9 @@ def store_registry(session, boards):
                 instruments[(secid, board)] = current
             current.name = entry["name"]
             current.active = entry["active"]
+            for key, limit in (("bond_type", 256), ("registry_currency", 12), ("registry_maturity", 10)):
+                value = entry.get(key)
+                setattr(current, key, value if isinstance(value, str) and len(value) <= limit else None)
             current.seen_at = timestamp
         if not incomplete:
             for (secid, mode), current in instruments.items():

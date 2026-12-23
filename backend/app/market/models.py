@@ -44,6 +44,9 @@ class Instrument(Base):
     isin: Mapped[str] = mapped_column(ForeignKey("bond_issues.isin"), index=True)
     name: Mapped[str] = mapped_column(Text)
     active: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    bond_type: Mapped[str | None] = mapped_column(Text)
+    registry_maturity: Mapped[str | None] = mapped_column(String(10))
+    registry_currency: Mapped[str | None] = mapped_column(String(12))
     seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 

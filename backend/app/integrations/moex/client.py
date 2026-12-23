@@ -232,6 +232,8 @@ class MoexClient:
                 active = True if status == 'A' else False if identity.get('IS_TRADED') == 0 else None
                 entries.append({'secid': secid, 'board': board, 'isin': isin,
                                 'name': row.get('SECNAME') or row.get('SHORTNAME') or secid,
+                                'bond_type': row.get('BONDTYPE'), 'registry_maturity': row.get('MATDATE'),
+                                'registry_currency': row.get('FACEUNIT'),
                                 'active': active})
             result[board] = (entries, incomplete)
         return result
