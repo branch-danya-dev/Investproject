@@ -23,3 +23,15 @@ export function formatted(value: string, digits = 0) {
   const tail = fraction.replace(/0+$/, '').padEnd(digits, '0');
   return whole.replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f') + (tail ? ',' + tail : '');
 }
+
+// Round decimal percentage strings for display only. Preserve the sign near zero.
+export function rateLabel(value: string) {
+  const negative = value.startsWith('-');
+  const [whole, fraction = ''] = value.replace(/^-/, '').split('.');
+  const digits = fraction.padEnd(3, '0');
+  const hundredths = BigInt(whole + digits.slice(0, 2)) + (digits[2] >= '5' ? 1n : 0n);
+  if (hundredths === 0n && /[1-9]/.test(value)) return negative ? '> −0,01%' : '< 0,01%';
+  if (negative && hundredths === 10000n) return '> −100,00%';
+  const sign = negative && hundredths !== 0n ? '−' : '';
+  return sign + formatted(String(hundredths / 100n)) + ',' + String(hundredths % 100n).padStart(2, '0') + '%';
+}

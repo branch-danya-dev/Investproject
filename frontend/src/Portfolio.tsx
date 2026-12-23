@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { amount, operationAmount, statusLabel } from './portfolioFormat';
+import { PortfolioPayments, type AccountPayments } from './Payments';
+import { PortfolioPerformance, type Performance } from './Performance';
 
 type Amount = string | null;
 type Position = { ticker: string; board: string; name: string | null; settlement: string; exchange: string;
   quantity: Amount; locked_buy: Amount; locked_sell: Amount;
   currency: string | null; clean_value: Amount; accrued: Amount; acquisition_price: Amount;
-  profit: Amount; share: Amount; quote_fresh: boolean; quote_time: string | null };
+  profit: Amount; share: Amount; quote_fresh: boolean; quote_time: string | null; cost_source: 'fifo' | 'statement' | null };
 type Cash = { currency: string; settlement: string; exchange: string; amount: Amount; locked: Amount };
 type Dataset = { result: string; complete: boolean; error: string | null; last_success: string | null;
   coverage_start: string | null; coverage_end: string | null };
@@ -13,7 +15,7 @@ type FeeProfile = { plan: 'investor' | null; revision: string; confirmed_at: str
 type PortfolioData = { positions: Position[]; cash: Cash[]; datasets: Record<string, Dataset>; fee_profile: FeeProfile | null;
   sync_state: string; last_sync: string | null; total: Amount; cash_total: Amount; bonds_total: Amount;
   currency: string | null; cash_currency: string | null; bonds_currency: string | null;
-  coupons: Record<string, string> | null; profit: Amount };
+  coupons: Record<string, string> | null; profit: Amount; payments: AccountPayments; performance: Performance };
 type History = { items: Record<string, string | null>[]; count: number };
 type Kind = 'operations' | 'trades';
 const names: Record<string, string> = { positions: 'Позиции', cash: 'Деньги', trades: 'Сделки', operations: 'Операции', other_assets: 'Прочие активы' };
@@ -149,6 +151,7 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
         <div><dt>Полученные купоны</dt><dd>{data.coupons ? Object.entries(data.coupons).map(([c, v]) => amount(v, c)).join(' · ') : 'Недоступно'}</dd></div>
         <div><dt>Нереализованный результат без НКД и комиссий</dt><dd>{amount(data.profit, data.currency)}</dd></div>
       </dl>
+      {data.performance && <PortfolioPerformance data={data.performance} total={data.total} cash={data.cash_total} />}
       <details className="fee-settings">
         <summary>Комиссия за покупку · {data.fee_profile?.plan === 'investor' ? 'БКС «Инвестор», 0%' :
           data.fee_profile ? 'тариф не подтверждён' : 'счёт не проверен'}</summary>
@@ -170,7 +173,7 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
       {data.positions.length === 0 ?
         <p>{data.datasets.positions?.result === 'success' ? 'Открытых позиций в инструментах нет.' : 'Нет подтверждённых данных о позициях.'}</p> :
       <div className="table-scroll"><table><thead><tr><th>Инструмент</th><th>Режим</th><th>Количество</th>
-        <th>Стоимость</th><th>НКД</th><th>Цена покупки</th><th>Результат без НКД и комиссий</th><th>Доля, %</th></tr></thead>
+        <th>Стоимость</th><th>НКД</th><th>Себестоимость за шт.</th><th>Результат без НКД и комиссий</th><th>Доля, %</th></tr></thead>
         <tbody>{data.positions.map((r, i) => <tr key={i}><td>{r.ticker}<small>{r.name ?? 'Нет в реестре'}</small></td>
           <td>{r.board} / {r.settlement}</td><td>{amount(r.quantity)}
             <small>Блокировка на покупку · {amount(r.locked_buy)}</small>
@@ -178,7 +181,10 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
           </td><td>{amount(r.clean_value, r.currency)}
           <small>{r.quote_time ? date(r.quote_time) : 'Нет времени котировки'}</small>
           {!r.quote_fresh && <small>Котировка не подтверждена</small>}</td><td>{amount(r.accrued, r.currency)}</td>
-          <td>{amount(r.acquisition_price, r.currency)}</td><td>{amount(r.profit, r.currency)}</td><td>{amount(r.share)}</td></tr>)}</tbody></table></div>}
+          <td>{amount(r.acquisition_price, r.currency)}
+            {r.cost_source && <small>{r.cost_source === 'fifo' ? 'По сделкам · FIFO' : 'Из отчёта'}</small>}
+          </td><td>{amount(r.profit, r.currency)}</td><td>{amount(r.share)}</td></tr>)}</tbody></table></div>}
+      {data.payments && <PortfolioPayments data={data.payments} />}
       <h3>Состояние данных</h3>
       {Object.entries(data.datasets).map(([key, v]) => <p className="muted" key={key}>
         {names[key] ?? key} · {statusLabel(v.result)} · {date(v.last_success)} {v.error && `· ${v.error}`}
@@ -191,10 +197,11 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
       <p className="muted">{kind === 'trades' ? 'Каждое исполнение показано отдельно. В БКС несколько сделок могут входить в одну заявку.' :
         'Суммы в обработке ещё не подтверждены. Остатки поступают из лимитов БКС.'}</p>
       <div className="table-scroll"><table><thead><tr><th>Дата</th><th>Тип</th><th>Инструмент</th>
-        {kind === 'trades' ? <><th>Количество</th><th>Цена</th><th>Объём</th></> : <><th>Сумма</th><th>Статус</th></>}</tr></thead>
+        {kind === 'trades' ? <><th>Количество</th><th>Цена</th><th>Объём с НКД</th><th>В том числе НКД</th></> : <><th>Сумма</th><th>Статус</th></>}</tr></thead>
         <tbody>{history?.items.map((r, i) => <tr key={i}><td>{date(r.date)}</td><td>{r.kind ? operationNames[r.kind] ?? r.kind : r.side === '1' ? 'Покупка' : r.side === '2' ? 'Продажа' : r.side}</td>
-          <td>{r.ticker ?? '—'}</td>{kind === 'trades' ?
-            <><td>{amount(r.quantity)}</td><td>{amount(r.price, r.price_currency)}</td><td>{amount(r.volume, r.settlement_currency)}</td></> :
+          <td>{r.ticker ?? '—'}{r.board && <small>{r.board}</small>}</td>{kind === 'trades' ?
+            <><td>{amount(r.quantity)}</td><td>{amount(r.price, r.price_currency)}</td><td>{amount(r.volume, r.settlement_currency)}</td>
+              <td>{amount(r.accrued, r.settlement_currency)}</td></> :
             <><td>{operationAmount(r)}</td><td>{statusLabel(r.status)}</td></>}</tr>)}</tbody></table></div>
       <div className="panel-heading"><button disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - 25))}>Назад</button>
         <span className="muted">{history?.count ?? 0} записей</span>

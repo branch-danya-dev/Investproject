@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { formatted, scenario, type Inputs } from './bondScenario';
+import { formatted, rateLabel, scenario, type Inputs } from './bondScenario';
+import { ScheduledPayments, type Plan } from './Payments';
 
 type Cost = {
   lots: number; units: number; clean: string; accrued: string; rounding: string; gross: string;
@@ -12,6 +13,24 @@ type Result = {
   source: 'manual' | 'bcs'; settlement_date: string; book_at: string | null;
   valid_seconds: number | null; lot_size: number; face: string; accrued_per_unit: string;
   fee_pct: string | null; fee_source: 'bcs_investor' | 'manual' | 'unknown';
+  payments: Plan | null;
+  yield_to_maturity: MaturityReturn;
+};
+
+type MaturityReturn = {
+  annual_pct: string | null; period_pct: string | null; profit: string | null; receipts: string | null;
+  maturity_date: string | null; days: number | null; reason: string | null;
+};
+
+const yieldMessages: Record<string, string> = {
+  unknown_fee: 'Нужна ставка комиссии. Подтвердите тариф или укажите её вручную.',
+  incomplete_schedule: 'Проверьте предупреждения в графике и обновите данные выпуска.',
+  unknown_amount: 'Для расчёта нужны суммы всех будущих купонов и выплат номинала.',
+  missing_maturity: 'Биржа не подтвердила дату погашения после покупки.',
+  invalid_dates: 'Даты выплат не согласуются с датами расчётов и погашения.',
+  invalid_principal: 'График возврата номинала не сходится с остатком долга на дату расчётов.',
+  coupon_gap: 'Не удалось подтвердить непрерывный график купонов до погашения.',
+  rate_out_of_range: 'Не удалось определить ставку с достаточной точностью.',
 };
 
 const messages: Record<string, string> = {
@@ -32,6 +51,32 @@ const messages: Record<string, string> = {
 };
 
 const rub = (v: string | null) => v == null ? 'Недоступно' : formatted(v, 2) + ' ₽';
+
+function YieldSummary({ data, order }: { data: MaturityReturn; order: Cost }) {
+  if (data.reason || data.annual_pct == null || data.period_pct == null) {
+    return <p className="payment-warning">Доходность к погашению недоступна. {yieldMessages[data.reason ?? '']}</p>;
+  }
+  return <section className="yield-summary" aria-label="Доходность к погашению">
+    <div className="estimate-total">
+      <span>Доходность к погашению</span><strong>{rateLabel(data.annual_pct)} годовых</strong>
+    </div>
+    <p className="muted">Для {order.units} шт. до {data.maturity_date?.split('-').reverse().join('.')} · {data.days} дн. · до налогов</p>
+    <dl>
+      <div><dt>Выплаты за весь срок</dt><dd>{rub(data.receipts)}</dd></div>
+      <div><dt>Результат за вычетом покупки</dt><dd>{rub(data.profit)}</dd></div>
+      <div><dt>Доходность за весь срок</dt><dd>{rateLabel(data.period_pct)}</dd></div>
+    </dl>
+    <details>
+      <summary>Как рассчитана доходность</summary>
+      <p>Из всех купонов и возвратов номинала вычитаем полную стоимость покупки {rub(order.total)} с НКД и комиссией.
+        Отношение результата к стоимости покупки даёт доходность за весь срок.</p>
+      <p>Годовая ставка XIRR учитывает даты выплат. При этой ставке приведённая к дате расчётов сумма выплат
+        равна стоимости покупки. Используем фактическое число дней и год в 365 дней.</p>
+      <p>Предполагаем удержание до погашения и выплаты по графику без исполнения оферт.
+        Налоги, дополнительные сборы и доход от реинвестирования в денежных суммах не учтены.</p>
+    </details>
+  </section>;
+}
 
 function Breakdown({ result, expired }: { result: Result; expired: boolean }) {
   const { selected: row, maximum: max, visible_lots: depth } = result;
@@ -68,6 +113,8 @@ function Breakdown({ result, expired }: { result: Result; expired: boolean }) {
     </div>}
     {result.fee_pct == null && <p>Ставка неизвестна. Подтвердите тариф в портфеле или введите ставку для этого расчёта. Итог и максимум лотов недоступны.</p>}
     {result.fee_source === 'bcs_investor' && <p className="muted">Ставка на покупку взята из сохранённого тарифа. Прочие возможные расходы не включены.</p>}
+    {row && result.yield_to_maturity && <YieldSummary data={result.yield_to_maturity} order={row} />}
+    {result.payments && <ScheduledPayments plan={result.payments} />}
   </div>;
 }
 
@@ -148,6 +195,7 @@ export function BondCalculator({ url, tick, ready }: { url: string; tick: string
     </form>
     {error && <p role="alert" className="market-error">{error}</p>}
     {result && <Breakdown result={result} expired={expired} />}
-    <p className="muted">Оценка по снимку цен. Заявка не создаётся. Деньги на счёте не резервируются.</p>
+    {!result && <p className="muted">Рассчитаем график выплат и доходность к погашению для выбранного количества бумаг.</p>}
+    <p className="muted">Заявка не создаётся. Деньги на счёте не резервируются.</p>
   </section>;
 }

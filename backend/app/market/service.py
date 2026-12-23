@@ -6,7 +6,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import Session
 
 from app.market.models import Instrument, Snapshot, ScheduleEvent, SyncState
-from app.market.sync import Synchronizer, aware, fresh, now, state_key
+from app.market.sync import Synchronizer, aware, fresh, needs_payment_refresh, now, state_key
 from app.logging_config import get_logger
 
 
@@ -121,9 +121,12 @@ class MarketService:
             with Session(self.engine) as s:
                 states = [(kind, s.get(SyncState, state_key(kind, secid, board)))
                           for kind in ("spec", "quote", "schedule")]
-                if all((fresh(st, self.sync.ttl(kind)) and st.result != "failed") or
-                       (st and st.result == "failed" and st.last_attempt and
-                        aware(st.last_attempt) + timedelta(seconds=60) > now()) for kind, st in states):
+                cached = all(
+                    (fresh(st, self.sync.ttl(kind)) and st.result != "failed") or
+                    (st and st.result == "failed" and st.last_attempt and
+                     aware(st.last_attempt) + timedelta(seconds=60) > now())
+                    for kind, st in states)
+                if cached and not needs_payment_refresh(s, secid, board):
                     return False
         return self.submit(f"{secid}:{board}", lambda: self.sync.instrument(secid, board, force=force))
 

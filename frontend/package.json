@@ -1,6 +1,6 @@
 {
   "name": "investment-app-ui",
-  "version": "0.5.0-m5",
+  "version": "0.6.0-m6",
   "private": true,
   "type": "module",
   "scripts": {

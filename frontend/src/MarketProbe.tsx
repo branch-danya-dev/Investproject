@@ -102,9 +102,12 @@ export function MarketProbe() {
       <BondCalculator key={path(card)} url={path(card).replace('/api/market/', '/api/portfolio/')} tick={show(card.min_price_step)}
         ready={card.quality.spec.fresh && !card.sync_pending} />
       <dl>{fields.map(([key, label]) => <div key={key}><dt>{label}</dt><dd>{show(card[key])}</dd></div>)}</dl>
-      <h2>Расписание выплат</h2>
-      {!card.schedule.length && <p>Расписание не подтверждено.</p>}
-      {card.schedule.map((e, n) => <p key={n}>{kinds[e.kind] ?? e.kind} · {e.date ?? '—'} · {e.amount ?? '—'} {e.currency ?? ''}</p>)}
+      <details className="issue-schedule">
+        <summary>Все события MOEX на одну бумагу · {card.schedule.length}</summary>
+        <p className="muted">Включая прошедшие даты и оферты. Для графика на выбранное количество лотов выполните расчёт покупки.</p>
+        {!card.schedule.length && <p>Расписание не подтверждено.</p>}
+        {card.schedule.map((e, n) => <p key={n}>{kinds[e.kind] ?? e.kind} · {e.date ?? '—'} · {e.amount ?? '—'} {e.currency ?? ''}</p>)}
+      </details>
     </div>}
   </section>;
 }

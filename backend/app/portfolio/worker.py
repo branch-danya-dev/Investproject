@@ -47,13 +47,16 @@ def tick(engine, settings, broker, *, startup=False):
                 profile.checked_at = None
         sync = PortfolioSync(engine, settings, lambda: nullcontext(broker))
         try:
-            sync.run()
+            try:
+                tag = refresh_account(engine, broker)
+            except Exception:
+                tag = None
+                print("fee_account_check_failed", flush=True)
+            sync.run(account_tag=tag)
         except Exception:
             # Never log broker payloads or exception text.
             sync.fail(("positions", "cash", "trades", "operations", "other_assets"), "worker_error")
         finally:
-            try: refresh_account(engine, broker)
-            except Exception: print("fee_account_check_failed", flush=True)
             with Session(engine) as s, s.begin():
                 control = s.get(Control, 1, with_for_update=True)
                 control.state, control.finished_at = "idle", now()
