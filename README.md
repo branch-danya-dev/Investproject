@@ -2,7 +2,7 @@
 
 Личный инвестиционный кабинет. Рабочее техническое имя до выбора названия. Цель первой версии — проверить на собственном счёте полезность инструментов учёта и автоматизации облигаций; коммерциализация не входит в текущий план.
 
-**Текущий этап — M10. Симуляция стратегии.** Кабинет получает данные БКС только для чтения. Торговля отключена. [План развития M4–M11](docs/roadmap.md) · [Открытые проверки M4](docs/dev-history/M4-portfolio-engine.md) · [Приёмка M5](docs/dev-history/M5-bond-math.md) · [Приёмка M6](docs/dev-history/M6-cash-flows.md) · [Приёмка M7](docs/dev-history/M7-bond-events.md) · [Приёмка M8](docs/dev-history/M8-bond-selection.md) · [Приёмка M9](docs/dev-history/M9-reinvestment-plan.md) · [Журнал M10](docs/dev-history/M10-strategy-simulation.md).
+**M10 принят. Следующий этап — M11, управление заявками.** Кабинет получает данные БКС только для чтения. Торговля отключена. [План развития M4–M11](docs/roadmap.md) · [Открытые проверки M4](docs/dev-history/M4-portfolio-engine.md) · [Приёмка M5](docs/dev-history/M5-bond-math.md) · [Приёмка M6](docs/dev-history/M6-cash-flows.md) · [Приёмка M7](docs/dev-history/M7-bond-events.md) · [Приёмка M8](docs/dev-history/M8-bond-selection.md) · [Приёмка M9](docs/dev-history/M9-reinvestment-plan.md) · [Приёмка M10](docs/dev-history/M10-strategy-simulation.md).
 
 ## Быстрый запуск
 
