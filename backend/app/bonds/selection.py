@@ -155,7 +155,7 @@ def rank(rows, goal):
 
 
 def run_comparison(session, market, scenarios, page, account_revision=None, *, pricing=None, size=GROUP,
-                   window=None):
+                   window=None, virtual_exposures=None):
     """Build a union before pagination, then read each book and payment schedule only once."""
     settings, at = market.settings, now()
     today = at.astimezone(MOSCOW).date()
@@ -170,7 +170,8 @@ def run_comparison(session, market, scenarios, page, account_revision=None, *, p
         if settings.market_auto_sync and market.registry_pending():
             return dict(pending="registry", waiting=1, count=1)
         return dict(error="registry")
-    held = active_positions(session, settings, at)
+    # A virtual strategy can add to its own holdings. Actual BCS positions are unrelated.
+    held = active_positions(session, settings, at) if virtual_exposures is None else set()
     if held is None:
         return dict(error="positions")
     if account_revision:
@@ -187,7 +188,7 @@ def run_comparison(session, market, scenarios, page, account_revision=None, *, p
 
     skipped, turnover, outside = {}, {}, []
     if is_corporate:
-        portfolio = corporate.exposures(session, settings)
+        portfolio = corporate.exposures(session, settings) if virtual_exposures is None else virtual_exposures
         if portfolio is None:
             return dict(error="issuer_unknown")
         turnover, response = market.corporate.turnover(market, at)

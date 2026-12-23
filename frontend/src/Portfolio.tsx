@@ -5,6 +5,7 @@ import { PortfolioPerformance, type Performance } from './Performance';
 import { BondEvents } from './BondEvents';
 import { BondSelection } from './BondSelection';
 import { ReinvestmentPlan } from './ReinvestmentPlan';
+import { VirtualPortfolios } from './VirtualPortfolios';
 import type { BcsCalendar, CalendarData } from './eventFormat';
 
 type Amount = string | null;
@@ -158,6 +159,7 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
       </dl>
       <ReinvestmentPlan request={request} onFailure={failed} account={data.fee_profile?.revision ?? null}
         sync={[data.last_sync, data.sync_state].join('/')} />
+      {data.fee_profile && <VirtualPortfolios key={data.fee_profile.revision} request={request} account={data.fee_profile.revision} onFailure={failed}/>}
       <BondSelection request={request} onFailure={failed} investor={data.fee_profile?.plan === 'investor'}
         account={data.fee_profile?.revision ?? null}
         revision={[data.last_sync, data.sync_state, data.fee_profile?.revision].join('/')} />

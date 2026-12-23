@@ -29,15 +29,20 @@ def encode(value):
     return jsonable_encoder(value, custom_encoder={Decimal: lambda d: format(d, "f")})
 
 
-def remember_plan(session, market, account, result, strategy):
-    """Bounded, ephemeral tickets under the same account lock as the M9 calculation."""
-    source = result["plan"]
+def freeze_items(session, source):
     items = []
     for line in source["items"]:
         snap = session.get(Snapshot, (line["secid"], line["board"]))
         items.append(dict(**{key: line[key] for key in (
             "secid", "board", "isin", "name", "lots", "ask_pct", "total", "book_at", "settlement")},
             face=snap.nominal_on_settlement, tick=snap.min_price_step, accrued=snap.accrued_interest))
+    return items
+
+
+def remember_plan(session, market, account, result, strategy):
+    """Bounded, ephemeral tickets under the same account lock as the M9 calculation."""
+    source = result["plan"]
+    items = freeze_items(session, source)
     plan = encode(dict(rule=strategy.rule, monthly_target=strategy.monthly_target, budget=source["budget"],
                        total=source["total"], fee_pct=source["fee_pct"], items=items))
     owner = (account.account_tag, account.revision, result["revision"], result["library_revision"])
@@ -56,7 +61,7 @@ def remember_plan(session, market, account, result, strategy):
 def start(session, market, account, command):
     previous = session.get(Simulation, command.plan_id)
     if previous:
-        return None if previous.account_tag == account.account_tag else "plan_expired"
+        return None if previous.account_tag == account.account_tag and not previous.portfolio_id else "plan_expired"
     ticket = market.simulation_plans.get(command.plan_id)
     if not ticket or ticket["expiry"] <= now():
         return "plan_expired"
@@ -113,7 +118,8 @@ def simulation_router(market):
             error = start(session, market, account, command) if command else None
             if error:
                 return {"error": error, "execution_ready": False}
-            runs = session.scalars(select(Simulation).where(Simulation.account_tag == account.account_tag)
+            runs = session.scalars(select(Simulation).where(Simulation.account_tag == account.account_tag,
+                                                            Simulation.portfolio_id.is_(None))
                                    .order_by(Simulation.started_at.desc(), Simulation.id.desc()).limit(20))
             at = now()
             data = dict(account_revision=account.revision, runs=[view(row, at) for row in runs],

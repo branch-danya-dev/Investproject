@@ -90,9 +90,24 @@ class Control(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class VirtualPortfolio(Base):
+    """Fixed strategy. Balances are derived from simulation fills, never from the BCS account."""
+    __tablename__ = "virtual_portfolios"
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_tag: Mapped[str] = mapped_column(String(64), index=True)
+    experiment: Mapped[str] = mapped_column(String(64))
+    ordinal: Mapped[int] = mapped_column(Integer)
+    config: Mapped[dict] = mapped_column(JSON)
+    enabled: Mapped[bool] = mapped_column(Boolean)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    next_check: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[dict] = mapped_column(JSON)
+
+
 class Simulation(Base):
     """One explicit paper run per immutable planning snapshot. No ledger references."""
     __tablename__ = "portfolio_simulations"
+    portfolio_id: Mapped[str | None] = mapped_column(String(64), index=True)
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     account_tag: Mapped[str] = mapped_column(String(64), index=True)
     account_revision: Mapped[str] = mapped_column(String(32))

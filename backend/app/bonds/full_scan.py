@@ -58,9 +58,8 @@ class Scan:
                 break
 
 
-def _scan(market, key, at, restart):
+def _scan(cache, key, at, restart):
     # The caller locks the account before advancing a scan. Idle scans are disposable.
-    cache = market.bond_scans
     for old, scan in list(cache.items()):
         if (at - scan.touched > timedelta(minutes=10) or at < scan.touched or
                 (scan.finished and at - scan.finished >= timedelta(minutes=10))):
@@ -75,12 +74,14 @@ def _scan(market, key, at, restart):
     return cache[key]
 
 
-def screen_all(session, market, rule, revision, limit, gaps, pricing, restart):
+def screen_all(session, market, rule, revision, limit, gaps, pricing, restart, *,
+               portfolio_id=None, virtual_exposures=None):
     at = now()
-    key = digest(revision, rule.model_dump(mode="json"), limit, gaps, at.astimezone(MOSCOW).date())
-    scan = _scan(market, key, at, restart)
+    key = digest(revision, portfolio_id, rule.model_dump(mode="json"), limit, gaps, at.astimezone(MOSCOW).date())
+    cache = market.virtual_scans if portfolio_id else market.bond_scans
+    scan = _scan(cache, key, at, restart)
     data = run_comparison(session, market, [rule], 0, revision, pricing=pricing,
-                          size=BOOK_BATCH, window=scan.window)
+                          size=BOOK_BATCH, window=scan.window, virtual_exposures=virtual_exposures)
     if "error" in data:
         if data["error"] == "expired":
             return dict(pending="books", waiting=1, count=1, scan=scan.progress())

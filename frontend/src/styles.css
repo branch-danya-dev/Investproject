@@ -136,7 +136,20 @@ td small { display: block; font-size: 11px; }
 .paper-journal h4 { margin: 0; font-size: 16px; }
 .paper-journal .panel-heading { flex-wrap: wrap; gap: 6px; }
 .paper-journal [role=status] { color: var(--accent); font-size: 13px; }
-.paper-journal .simulation-note { color: var(--warn); }
+.paper-journal .simulation-note, .virtual .simulation-note { color: var(--warn); }
+.virtual fieldset { min-width: 0; border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin: 12px 0; }
+.virtual .virtual-setup { padding: 0; border: 0; }
+.virtual legend { font-weight: 600; font-size: 14px; }
+.virtual .panel-heading { flex-wrap: wrap; }
+.virtual .table-scroll { margin-top: 12px; max-height: 360px; }
+.virtual .scenario-matrix { max-height: none; }
+.virtual table { font-variant-numeric: tabular-nums; }
+.virtual th, .virtual td { font-size: 13px; white-space: normal; min-width: 95px; overflow-wrap: anywhere; }
+.virtual .scenario-matrix tr > :first-child { position: sticky; left: 0; background: var(--panel); min-width: 115px; max-width: 165px; }
+.virtual .scenario-matrix tbody tr:nth-child(2) td, .virtual button[aria-pressed=true] { font-weight: 600; color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+.virtual > label { display: grid; gap: 5px; font-size: 13px; }
+.virtual select { max-width: 100%; min-width: 0; }
+.virtual details { margin: 10px 0; }
 .paper-journal .selection-nav button { white-space: normal; }
 .paper-journal > p:last-child { margin-bottom: 0; }
 @media (max-width: 520px) { .paper-journal { padding: 10px; } }
