@@ -48,6 +48,7 @@ def refresh_account(engine, broker):
             row.account_tag, row.revision = tag, uuid4().hex
             row.plan = row.confirmed_at = None
         row.checked_at = now()
+        return tag
 
 
 def current_profile(session, settings, *, lock=False):

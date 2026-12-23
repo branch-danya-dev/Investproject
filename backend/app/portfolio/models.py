@@ -36,6 +36,7 @@ class Cash(Base):
 
 class Trade(Base):
     __tablename__ = "portfolio_trades"
+    account_tag: Mapped[str | None] = mapped_column(String(64))
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     ticker: Mapped[str] = mapped_column(String(36))
     board: Mapped[str] = mapped_column(String(20))
@@ -51,6 +52,7 @@ class Trade(Base):
 
 class Operation(Base):
     __tablename__ = "portfolio_operations"
+    account_tag: Mapped[str | None] = mapped_column(String(64))
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     kind: Mapped[str] = mapped_column(String(40))
     status: Mapped[str] = mapped_column(String(40))

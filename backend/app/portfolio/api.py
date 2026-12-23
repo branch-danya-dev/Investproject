@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request
@@ -7,7 +8,6 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from app.integrations.moex.client import json_safe
 from app.portfolio import auth
 from app.portfolio.fees import confirm_plan
 from app.portfolio.sync import queue_sync
@@ -25,7 +25,8 @@ def portfolio_router(engine, settings):
     access = settings.portfolio_access
 
     def response(data, status=200):
-        return JSONResponse(status_code=status, content=jsonable_encoder(json_safe(data)))
+        return JSONResponse(status_code=status, content=jsonable_encoder(
+            data, custom_encoder={Decimal: lambda value: format(value, "f")}))
 
     @router.get("/session")
     def session(request: Request):

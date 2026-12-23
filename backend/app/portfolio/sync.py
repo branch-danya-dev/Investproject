@@ -145,11 +145,17 @@ class PortfolioSync:
             s.add_all(rows)
             dataset(s, key)
 
-    def history(self, broker, kind, start, end):
+    def history(self, broker, kind, start, end, *, account_tag=None):
         with Session(self.engine) as s:
             previous = s.get(Dataset, kind)
             cursor = start
-            if (previous and previous.complete and previous.coverage_end and previous.coverage_start
+            model = Trade if kind == "trades" else Operation
+            # Re-fetch old unbound records once. A different account requires a separate database.
+            if s.scalar(select(model.key).where(model.account_tag != account_tag).limit(1)):
+                raise BrokerError("history_account_changed" if account_tag else "history_account_unverified")
+            unbound = account_tag and s.scalar(select(model.key).where(model.account_tag.is_(None)).limit(1))
+            if (not unbound and previous and previous.result == "success" and previous.complete
+                    and previous.coverage_end and previous.coverage_start
                     and datetime.fromisoformat(previous.coverage_start) == start):
                 cursor = max(start, datetime.fromisoformat(previous.coverage_end) - timedelta(days=7))
             if kind == "operations":
@@ -165,12 +171,14 @@ class PortfolioSync:
             rows = unique([trade(r) if kind == "trades" else operation(r) for r in result.records])
             complete &= result.complete_pages if kind == "trades" else result.reached_empty_page
             with Session(self.engine) as s, s.begin():
-                for row in rows: s.merge(row)
+                for row in rows:
+                    row.account_tag = account_tag
+                    s.merge(row)
             cursor = stop
         with Session(self.engine) as s, s.begin():
             dataset(s, kind, start=start, end=end, complete=complete)
 
-    def run(self):
+    def run(self, *, account_tag=None):
         keys = ("positions", "cash", "trades", "operations", "other_assets")
         try:
             with self.broker_factory() as broker:
@@ -196,7 +204,7 @@ class PortfolioSync:
                     raise BrokerError("invalid_period") from None
                 if start >= end: raise BrokerError("invalid_period")
                 for key in ("trades", "operations"):
-                    try: self.history(broker, key, start, end)
+                    try: self.history(broker, key, start, end, account_tag=account_tag)
                     except BrokerError as exc: self.fail((key,), exc.code)
         except BrokerError as exc:
             self.fail(keys, exc.code)

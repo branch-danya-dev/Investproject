@@ -22,3 +22,15 @@ export function operationAmount(row: Entry) {
   const prefix = flow.startsWith('-') || /^0(?:\.0+)?$/.test(flow) ? '' : '+';
   return prefix + amount(flow, row.currency);
 }
+
+// Round once for display. Do not lose kopecks in a JS number conversion.
+export function fixedAmount(value: string | null, unit = ' ₽') {
+  if (value == null) return 'Недоступно';
+  const [whole, fraction = ''] = value.replace(/^-/, '').split('.');
+  const digits = fraction.padEnd(3, '0');
+  const cents = BigInt(whole + digits.slice(0, 2)) + (digits[2] >= '5' ? 1n : 0n);
+  const sign = value.startsWith('-') ? '−' : '';
+  if (!cents && /[1-9]/.test(value)) return (sign ? '> −' : '< ') + '0,01' + unit;
+  const integer = String(cents / 100n).replace(/\B(?=(\d{3})+(?!\d))/g, '\u202f');
+  return (cents ? sign : '') + integer + ',' + String(cents % 100n).padStart(2, '0') + unit;
+}

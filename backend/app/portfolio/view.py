@@ -9,8 +9,9 @@ from app.market.models import Instrument, Snapshot, SyncState
 from app.market.sync import fresh, state_key, now, aware
 from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, ConfirmedCost
 from app.portfolio.cost import history_fingerprint
-from app.portfolio.fees import profile_view
+from app.portfolio.fees import current_profile, profile_view
 from app.portfolio.payments import account_payments
+from app.portfolio.performance import confirmed_flow, performance, rounded
 
 
 def currency(value):
@@ -32,9 +33,9 @@ def empty_limit(row):
 def position_view(s, row, settings):
     data = fields(row, "ticker board exchange settlement instrument_type quantity locked_buy locked_sell "
                        "locked_buy_value locked_sell_value")
-    data.update(name=None, isin=None, currency=None, is_bond=row.instrument_type in ("BOND", "BONDS", "EURO_BONDS"),
+    data.update(name=None, isin=None, currency=None, is_bond=row.instrument_type.upper() in ("BOND", "BONDS", "EURO_BONDS"),
                 clean_value=None, accrued=None,
-                acquisition_price=None, profit=None, share=None, quote_fresh=False, quote_time=None)
+                acquisition_price=None, cost_source=None, profit=None, share=None, quote_fresh=False, quote_time=None)
     instrument = s.get(Instrument, (row.ticker, row.board))
     snap = s.get(Snapshot, (row.ticker, row.board)) if instrument else None
     if not instrument:
@@ -69,6 +70,7 @@ def position_view(s, row, settings):
     if (cost and history_ok and row.quantity and row.quantity > 0 and cost.quantity == row.quantity
             and currency(cost.currency) == face and cost.history_fingerprint == history_fingerprint(s, row.ticker)):
         data["acquisition_price"] = cost.clean_cost / row.quantity
+        data["cost_source"] = "statement"
         if data["clean_value"] is not None and data["quote_fresh"]:
             data["profit"] = data["clean_value"] - cost.clean_cost
     return data
@@ -76,6 +78,8 @@ def position_view(s, row, settings):
 
 def portfolio_view(engine, settings):
     with Session(engine) as s:
+        # A worker must mark the control row running before writing any datasets.
+        control = s.get(Control, 1, with_for_update={"read": True})
         positions = [position_view(s, row, settings)
                      for row in s.scalars(select(Position).order_by(Position.ticker)) if not empty_limit(row)]
         cash_limits = list(s.scalars(select(Cash).order_by(Cash.currency, Cash.exchange, Cash.settlement)))
@@ -85,7 +89,6 @@ def portfolio_view(engine, settings):
                     for row in active_cash or cash_limits]
         datasets = {row.key: fields(row, "last_attempt last_success coverage_start coverage_end result complete error")
                     for row in s.scalars(select(Dataset))}
-        control = s.get(Control, 1)
         # A total is meaningful only for a single currency, exchange and settlement context.
         contexts = {(currency(r["currency"]), r["exchange"], r["settlement"]) for r in balances}
         contexts.update((r["currency"], r["exchange"], r["settlement"]) for r in positions)
@@ -117,26 +120,27 @@ def portfolio_view(engine, settings):
             if total > 0:
                 for r in positions:
                     r["share"] = (r["clean_value"] + r["accrued"]) / total * Decimal(100)
-            if positions and all(r["profit"] is not None for r in positions):
-                profit = sum((r["profit"] for r in positions), Decimal(0))
+        actual = performance(s, settings, current_profile(s, settings), control, datasets,
+                             positions, balances, total, now())
+        books = {(b["ticker"], b["board"]): b for b in actual["bonds"]}
+        for r in bonds:
+            book = books.get((r["ticker"], r["board"]))
+            if (r["cost_source"] or not book or book["reason"] or r["currency"] != "RUB"
+                    or not r["quantity"] or r["quantity"] != book["quantity"]):
+                continue
+            r["cost_source"] = "fifo"
+            r["acquisition_price"] = rounded(book["cost"] / r["quantity"])
+            if r["clean_value"] is not None and r["quote_fresh"]:
+                r["profit"] = r["clean_value"] - book["cost"]
+        if valid and positions and all(r["profit"] is not None for r in positions):
+            profit = sum((r["profit"] for r in positions), Decimal(0))
         payments, coupons = account_payments(s, settings, positions, datasets, control, now())
         return dict(positions=positions, cash=balances, datasets=datasets, fee_profile=profile_view(s, settings),
                     sync_state=control.state if control else "unknown",
                     last_sync=control.finished_at if control else None,
                     total=total, cash_total=cash_total, bonds_total=bonds_total, currency=total_currency,
                     cash_currency=cash_currency, bonds_currency=bonds_currency,
-                    coupons=coupons, payments=payments, profit=profit)
-
-
-def confirmed_flow(row):
-    """Signed, confirmed cash movements only. Keep the original API amount separately."""
-    if row.status != "Approved" or row.amount is None or not row.currency:
-        return None
-    if row.kind in ("Commission", "PayOut"):
-        return -abs(row.amount)
-    if row.kind in ("PayIn", "Dividend", "Coupon", "CouponPayment", "Amortization", "Redemption"):
-        return row.amount
-    return None
+                    coupons=coupons, payments=payments, profit=profit, performance=actual)
 
 
 def history_view(engine, kind, offset, limit):
