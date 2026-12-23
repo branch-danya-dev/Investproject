@@ -1,7 +1,7 @@
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Boolean, DateTime, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 from app.market.models import Base, ExactDecimal
 
@@ -88,6 +88,31 @@ class Control(Base):
     state: Mapped[str] = mapped_column(String(20))
     requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class TradeAccess(Base):
+    """One local credential and at most one short approval session per account."""
+    __tablename__ = "portfolio_trade_access"
+    account_tag: Mapped[str] = mapped_column(String(64), primary_key=True)
+    password_hash: Mapped[str] = mapped_column(Text)
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    session_digest: Mapped[str | None] = mapped_column(String(64))
+    generation: Mapped[str | None] = mapped_column(String(32))
+    revision: Mapped[str | None] = mapped_column(String(32))
+    viewer: Mapped[str | None] = mapped_column(String(64))
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class OrderConfirmation(Base):
+    """Single-use local decision. It cannot be submitted to a broker."""
+    __tablename__ = "portfolio_confirmations"
+    review_id: Mapped[str] = mapped_column(ForeignKey("portfolio_order_reviews.id"), primary_key=True)
+    generation: Mapped[str] = mapped_column(String(32))
+    terms: Mapped[str] = mapped_column(String(64))
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    result: Mapped[dict] = mapped_column(JSON)
 
 
 class OrderReview(Base):

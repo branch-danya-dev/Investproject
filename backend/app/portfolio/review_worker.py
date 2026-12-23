@@ -76,7 +76,7 @@ def check_purchase(session, settings, snapshot, rule, book, result, at):
                            inputs.snapshot.maturity_date, inputs.snapshot.next_coupon)
     if rate["annual_pct"] is None or rate["annual_pct"] < Decimal(rule.min_annual_pct):
         raise EstimateError(rate["reason"] or "below_minimum")
-    result.update(total=quote["total"], fee=quote["fee"], annual_pct=rate["annual_pct"])
+    result.update(total=quote["total"], fee=quote["fee"], annual_pct=rate["annual_pct"], levels=quote["levels"])
 
 
 def process_review(engine, settings, broker):

@@ -16,7 +16,7 @@ from app.market.models import Instrument
 from app.market.sync import aware, now
 from app.portfolio.auth import require_auth
 from app.portfolio.fees import current_profile, purchase_fee
-from app.portfolio.models import OrderReview, ReinvestmentPolicy, SelectionLibrary
+from app.portfolio.models import OrderConfirmation, OrderReview, ReinvestmentPolicy, SelectionLibrary
 from app.portfolio.performance import Incomplete
 from app.portfolio.reinvestment import Strategy, budget, ledger_snapshot
 from app.portfolio.simulation import encode
@@ -86,6 +86,8 @@ def change(session, market, account, command, at):
         if row.account_tag != account.account_tag:
             return "plan_expired"
         if command.action == "dismiss" and row.dismissed_at is None:
+            if session.get(OrderConfirmation, key):
+                return "decision_recorded"
             row.dismissed_at = at
         return None  # A retry cannot reopen a closed check or extend its lifetime.
     entry = market.review_lines.get(key)
@@ -105,7 +107,24 @@ def change(session, market, account, command, at):
     return None
 
 
-def view(row, at):
+def terms_of(row):
+    # Bind the click to one immutable account, purchase, limit, observed quote and deadline.
+    return digest("approval-v1", row.account_tag, row.id, row.snapshot, row.result,
+                  aware(row.checked_at).isoformat(), aware(row.expires_at).isoformat())
+
+
+def decision_record(decision, deadline, at):
+    if not decision:
+        return None
+    if decision.finished_at:
+        status = "confirmed" if decision.result.get("confirmed") else "blocked"
+    else:
+        status = "expired" if deadline <= at else "pending"
+    return dict(status=status, requested_at=aware(decision.requested_at),
+                finished_at=aware(decision.finished_at), result=decision.result)
+
+
+def view(row, at, decision=None):
     snap = row.snapshot
     if row.dismissed_at:
         status = "dismissed"
@@ -119,7 +138,8 @@ def view(row, at):
                 checked_at=aware(row.checked_at) if row.checked_at else None,
                 dismissed_at=aware(row.dismissed_at) if row.dismissed_at else None,
                 rule=snap["rule"], fee_pct=snap["fee_pct"], item=snap["item"], amount=snap["amount"],
-                result=row.result)
+                result=row.result, confirmation=decision_record(decision, aware(row.expires_at), at),
+                terms=terms_of(row) if status == "checked" and not decision and row.result.get("levels") else None)
 
 
 def review_router(market):
@@ -134,11 +154,12 @@ def review_router(market):
             error = change(session, market, account, command, now()) if command else None
             if error:
                 return {"error": error, "execution_ready": False}
-            rows = session.scalars(select(OrderReview).where(OrderReview.account_tag == account.account_tag)
+            rows = session.execute(select(OrderReview, OrderConfirmation).outerjoin(OrderConfirmation)
+                                   .where(OrderReview.account_tag == account.account_tag)
                                    .order_by(OrderReview.created_at.desc(), OrderReview.id.desc()).limit(20)).all()
             at = now()
             result = dict(account_revision=account.revision, execution_ready=False,
-                          reviews=[view(row, at) for row in rows])
+                          reviews=[view(row, at, decision) for row, decision in rows])
         return JSONResponse(encode(result))
 
     @router.get("/order-reviews")

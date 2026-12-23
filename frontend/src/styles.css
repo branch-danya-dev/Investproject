@@ -134,6 +134,12 @@ td small { display: block; font-size: 11px; }
 .projection h4 { margin: 18px 0 10px; font-size: 15px; }
 .paper-journal { margin: 14px 0; padding: 14px; border: 1px solid var(--border); border-radius: 12px; font-variant-numeric: tabular-nums; background: color-mix(in srgb, var(--accent) 3%, var(--panel)); overflow-wrap: anywhere; }
 .paper-journal h4 { margin: 0; font-size: 16px; }
+.trade-access, .trade-confirm, .trade-result { margin: 12px 0; padding: 12px; border-radius: 9px; background: var(--panel); border: 1px solid var(--border); }
+.trade-confirm { border-color: var(--accent); }
+.trade-access .panel-heading span { font-size: 13px; color: var(--muted); }
+.trade-access input { min-width: 0; width: 100%; }
+.trade-access .selection-nav, .trade-confirm .selection-nav { margin-bottom: 0; }
+.trade-result p:last-child { margin-bottom: 0; }
 .paper-journal .panel-heading { flex-wrap: wrap; gap: 6px; }
 .paper-journal [role=status] { color: var(--accent); font-size: 13px; }
 .paper-journal .simulation-note, .virtual .simulation-note { color: var(--warn); }

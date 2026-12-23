@@ -35,6 +35,7 @@ async function request(path: string, method = 'GET', body?: object, signal?: Abo
     headers: { 'X-Portfolio-Request': '1', ...(body && { 'Content-Type': 'application/json' }) },
     body: body ? JSON.stringify(body) : undefined });
   if (res.status === 401 && path !== '/login') throw new SignedOut('Сеанс завершён. Войдите снова.');
+  if (res.status === 403 && path === '/trade/confirm') return { error: 'approval_expired' };
   if (res.status === 409 && path === '/fee-plan') throw new Error('Данные счёта изменились. Дождитесь обновления портфеля и проверьте тариф ещё раз.');
   if (!res.ok) throw new Error(res.status === 401 ? 'Неверный локальный пароль.' :
     res.status === 429 ? 'Слишком много попыток. Повторите позже.' :
@@ -102,6 +103,16 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
     catch (e) { setError((e as Error).message); }
     finally { setPassword(''); setShowPassword(false); setBusy(false); }
   }
+  async function hide() {
+    setBusy(true);
+    try {
+      await request('/trade/lock', 'POST');
+      onHide();
+    } catch (e) {
+      failed(e);
+      setError('Не удалось закрыть доступ к подтверждениям. Повторите попытку.');
+    } finally { setBusy(false); }
+  }
   async function logout() {
     try {
       await request('/logout', 'POST');
@@ -129,7 +140,7 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
   return <section className="panel portfolio-panel" aria-labelledby="portfolio-heading">
     <div className="panel-heading"><div><span className="eyebrow">{local ? 'БЕЗ ПАРОЛЯ НА ЭТОМ ПК' : 'ЛИЧНЫЕ ДАННЫЕ'}</span>
       <h2 id="portfolio-heading">Портфель</h2></div>
-      {signedIn && (local ? <button onClick={onHide}>Скрыть портфель</button> :
+      {signedIn && (local ? <button disabled={busy} onClick={() => void hide()}>Скрыть портфель</button> :
         <button onClick={() => void logout()}>Выйти</button>)}</div>
     {error && <p className="market-error" role="alert">{error}</p>}
     {signedIn === null ? !error && <p>Проверка входа…</p> : !signedIn && local ?
