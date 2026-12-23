@@ -17,15 +17,15 @@ from app.portfolio.sync import PortfolioSync, worker_lock
 
 def refresh_owned_market(engine, settings):
     with Session(engine) as s:
-        identities = {tuple(row) for row in s.execute(select(Position.ticker, Position.board))}
-        missing = any(s.get(Instrument, identity) is None for identity in identities
-                      if identity[1] in ("TQOB", "TQCB"))
+        identities = {(row.ticker, row.board) for row in
+                      s.scalars(select(Position).where(Position.board.in_(("TQOB", "TQCB"))))
+                      if row.quantity is not None and row.quantity != 0}
+        missing = any(s.get(Instrument, identity) is None for identity in identities)
     sync = Synchronizer(engine, settings)
     if missing:
         sync.registry()
     for ticker, board in identities:
-        if board in ("TQOB", "TQCB"):
-            sync.instrument(ticker, board)
+        sync.instrument(ticker, board)
 
 
 def tick(engine, settings, broker):

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.integrations.bcs.client import BrokerError
 from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, ConfirmedCost
-from app.market.sync import now
+from app.market.sync import aware, now
 
 
 def digest(*parts):
@@ -148,9 +148,16 @@ class PortfolioSync:
     def history(self, broker, kind, start, end):
         with Session(self.engine) as s:
             previous = s.get(Dataset, kind)
-            covered_start = datetime.fromisoformat(previous.coverage_start) if previous and previous.coverage_start else start
-            cursor = max(start, datetime.fromisoformat(previous.coverage_end) - timedelta(days=7)) if (
-                previous and previous.coverage_end and previous.complete) else start
+            cursor = start
+            if (previous and previous.complete and previous.coverage_end and previous.coverage_start
+                    and datetime.fromisoformat(previous.coverage_start) == start):
+                cursor = max(start, datetime.fromisoformat(previous.coverage_end) - timedelta(days=7))
+            if kind == "operations":
+                # The broker can settle an old transfer after the normal overlap.
+                pending = s.scalars(select(Operation.date).where(Operation.status == "InProgress"))
+                for date in pending:
+                    opened = aware(datetime.fromisoformat(date.replace("Z", "+00:00")))
+                    cursor = min(cursor, max(start, opened - timedelta(days=1)))
         complete = True
         while cursor < end:
             stop = min(cursor + timedelta(days=90), end)
@@ -161,7 +168,7 @@ class PortfolioSync:
                 for row in rows: s.merge(row)
             cursor = stop
         with Session(self.engine) as s, s.begin():
-            dataset(s, kind, start=covered_start, end=end, complete=complete)
+            dataset(s, kind, start=start, end=end, complete=complete)
 
     def run(self):
         keys = ("positions", "cash", "trades", "operations", "other_assets")

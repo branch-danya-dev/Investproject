@@ -14,7 +14,11 @@ def main():
     engine = make_engine(Settings())
     try:
         with Session(engine) as s:
-            rows = list(s.scalars(select(Position).order_by(Position.ticker, Position.board)))
+            rows = [r for r in s.scalars(select(Position).order_by(Position.ticker, Position.board))
+                    if r.quantity is not None and r.quantity > 0 and r.board in ("TQOB", "TQCB")]
+            if not rows:
+                print("No open bond positions available for cost confirmation.")
+                return
             for i, row in enumerate(rows, 1):
                 print(i, row.ticker, row.board, row.exchange, row.settlement, row.quantity)
             choice = int(input("Position number: ")) - 1

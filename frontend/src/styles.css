@@ -37,3 +37,7 @@ table { border-collapse: collapse; width: 100%; font-size: 13px; text-align: lef
 th, td { padding: 10px 9px; border-bottom: 1px solid var(--border); white-space: nowrap; }
 th, td small { color: var(--muted); }
 td small { display: block; font-size: 11px; }
+.portfolio-panel summary { cursor: pointer; color: var(--accent); font-size: 14px; }
+.portfolio-panel details code { display: block; margin-top: 8px; overflow-wrap: anywhere; }
+.portfolio-panel button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.portfolio-panel table { font-variant-numeric: tabular-nums; }

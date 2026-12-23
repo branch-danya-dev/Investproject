@@ -16,7 +16,7 @@ from app.portfolio.auth import password_hash, verify_password
 from app.portfolio.cost import confirm_cost
 from app.portfolio.models import Position, Cash, Trade, Operation, Dataset, Control, LocalAuth
 from app.portfolio.sync import PortfolioSync, positions, cash, queue_sync
-from app.portfolio.view import portfolio_view
+from app.portfolio.view import portfolio_view, history_view
 
 
 @pytest.fixture
@@ -205,3 +205,141 @@ def test_confirmed_cost_and_invalidation(db, settings):
     with Session(db) as s:
         from app.portfolio.models import ConfirmedCost
         assert s.get(ConfirmedCost, key) is None
+
+
+def closed_limit():
+    return {**position(), "instrumentType": "STOCK", "classCode": "TQBR",
+            "quantity": {"type": "T1", "value": "0.00"}, "lockedBuyQuantity": 0,
+            "lockedSellQuantity": 0, "lockedBuyValue": 0, "lockedSellValue": 0}
+
+
+def test_cash_only_account_ignores_zero_limits_but_preserves_source(db, settings):
+    broker = Broker()
+    empty = dict(currencyCode="USD", exchange="SPB", quantity={"type": "T2", "value": 0}, locked=0)
+    broker.limits = lambda: {"depoLimit": [closed_limit()], "moneyLimits": [balance(), empty]}
+    sync = PortfolioSync(db, settings, lambda: nullcontext(broker))
+    sync.run()
+    sync.run()
+    with Session(db) as s:
+        assert len(list(s.scalars(select(Position)))) == 1
+        assert len(list(s.scalars(select(Cash)))) == 2
+    view = portfolio_view(db, settings)
+    assert view["positions"] == [] and len(view["cash"]) == 1
+    assert view["total"] == view["cash_total"] == Decimal("100.25")
+    assert view["currency"] == view["cash_currency"] == "RUB"
+    assert view["cash"][0]["locked"] == Decimal("10")
+    assert view["bonds_total"] == Decimal(0) and view["profit"] is None
+    sync.fail(("positions",), "network_error")
+    view = portfolio_view(db, settings)
+    assert view["total"] is None and view["bonds_total"] is None
+    assert view["cash_total"] == Decimal("100.25")
+
+
+@pytest.mark.parametrize("change", [
+    {"lockedBuyQuantity": 2}, {"lockedSellValue": 5}, {"lockedSellQuantity": None},
+    {"quantity": {"type": "T1", "value": None}}, {"quantity": {"type": "T1", "value": -1}},
+])
+def test_zero_filter_keeps_unknown_negative_and_blocked_instruments(db, settings, change):
+    broker = Broker()
+    broker.limits = lambda: {"depoLimit": [{**closed_limit(), **change}], "moneyLimits": [balance()]}
+    PortfolioSync(db, settings, lambda: nullcontext(broker)).run()
+    v = portfolio_view(db, settings)
+    assert len(v["positions"]) == 1 and v["total"] is None
+
+
+@pytest.mark.parametrize("value,locked", [(0, None), (0, 3), (None, 0), (1, 0), (-1, 0)])
+def test_foreign_cash_with_uncertainty_or_exposure_blocks_total(db, settings, value, locked):
+    broker = Broker()
+    other = {**balance(), "currencyCode": "USD", "quantity": {"type": "T1", "value": value}, "locked": locked}
+    broker.limits = lambda: {"depoLimit": [], "moneyLimits": [balance(), other]}
+    PortfolioSync(db, settings, lambda: nullcontext(broker)).run()
+    v = portfolio_view(db, settings)
+    assert len(v["cash"]) == 2 and v["total"] is None and v["cash_total"] is None
+
+
+def test_same_currency_across_settlement_terms_is_not_summed(db, settings):
+    broker = Broker()
+    second = {**balance(), "quantity": {"type": "T2", "value": "100.25"}}
+    broker.limits = lambda: {"depoLimit": [], "moneyLimits": [balance(), second]}
+    PortfolioSync(db, settings, lambda: nullcontext(broker)).run()
+    v = portfolio_view(db, settings)
+    assert len(v["cash"]) == 2 and v["total"] is None and v["cash_total"] is None
+
+
+def test_zero_cash_and_unknown_cash_are_distinct(db, settings):
+    broker = Broker()
+    sync = PortfolioSync(db, settings, lambda: nullcontext(broker))
+    for value, expected in ((None, None), ("0", Decimal(0))):
+        cash_row = {**balance(), "quantity": {"type": "T1", "value": value}, "locked": 0}
+        broker.limits = lambda: {"depoLimit": [], "moneyLimits": [cash_row]}
+        sync.run()
+        v = portfolio_view(db, settings)
+        assert v["cash_total"] == v["total"] == expected
+
+
+def test_flow_direction_preserves_raw_amount_and_pending_status(db):
+    examples = [("PayIn", "InProgress", 90, None), ("PayOut", "Approved", 30, -30),
+                ("Commission", "Approved", 2, -2), ("Commission", "Approved", -1, -1),
+                ("PayIn", "Approved", 12, 12), ("Dividend", "Approved", 8, 8),
+                ("Unknown", "Approved", 5, None), ("PayIn", "Approved", None, None)]
+    with Session(db) as s, s.begin():
+        for i, (kind, status, value, _) in enumerate(examples):
+            s.add(Operation(key=str(i), kind=kind, status=status, amount=value, currency="RUB", date="2026-01-26"))
+    result = history_view(db, "operations", 0, 50)
+    assert [(r["amount"], r["confirmed_flow"]) for r in result["items"]] == [
+        (v, flow) for _, _, v, flow in examples]
+
+
+def test_old_pending_deposit_is_rechecked_and_settled_once(db, settings):
+    broker = Broker()
+    sync = PortfolioSync(db, settings, lambda: nullcontext(broker))
+    start = datetime(2026, 2, 1, tzinfo=timezone.utc)
+    pending = dict(id="transfer", type="PayIn", sum="20", currency="RUB",
+                   date="2026-02-02T00:00:00Z", status="InProgress")
+    broker.operations = lambda a, b: OperationHistory([pending], 2, "empty_page")
+    sync.history(broker, "operations", start, datetime(2026, 3, 10, tzinfo=timezone.utc))
+    def settled(a, b):
+        assert a <= datetime(2026, 2, 2, tzinfo=timezone.utc)
+        return OperationHistory([{**pending, "status": "Approved"}], 2, "empty_page")
+    broker.operations = settled
+    sync.history(broker, "operations", start, datetime(2026, 3, 11, tzinfo=timezone.utc))
+    result = history_view(db, "operations", 0, 10)
+    assert result["count"] == 1
+    assert result["items"][0]["confirmed_flow"] == Decimal(20)
+
+
+def test_closed_bond_is_not_refreshed_as_an_open_position(db, settings, monkeypatch):
+    from app.portfolio import worker
+    broker = Broker()
+    broker.limits = lambda: {"depoLimit": [{**closed_limit(), "classCode": "TQOB"}],
+                             "moneyLimits": [balance()]}
+    PortfolioSync(db, settings, lambda: nullcontext(broker)).run()
+    monkeypatch.setattr(worker.Synchronizer, "registry", lambda self: pytest.fail("unused registry request"))
+    monkeypatch.setattr(worker.Synchronizer, "instrument", lambda *args: pytest.fail("closed instrument"))
+    worker.refresh_owned_market(db, settings)
+
+
+def test_history_api_preserves_execution_precision_and_hides_internal_keys(db, settings):
+    broker = Broker()
+    original = broker.trades
+    def split(a, b):
+        source = original(a, b).records[0]
+        return TradeHistory([{**source, "orderNum": 42, "tradeNum": i, "price": "12.345"}
+                             for i in (101, 102)], 2, True)
+    broker.trades = split
+    sync = PortfolioSync(db, settings, lambda: nullcontext(broker))
+    sync.run()
+    sync.run()
+    with Session(db) as s, s.begin():
+        s.add(LocalAuth(id=1, password_hash=password_hash("long local password"), failures=0))
+    with TestClient(create_app(settings, db), base_url="http://localhost") as client:
+        path = "/api/portfolio/history?kind=trades"
+        assert client.get(path).status_code == 401
+        assert client.post("/api/portfolio/login", headers={"origin": "http://localhost"},
+                           json={"password": "long local password"}).status_code == 200
+        data = client.get(path).json()
+        assert data["count"] == len(data["items"]) == 2
+        for item in data["items"]:
+            assert item["price"] == "12.345" and item["quantity"] == "3"
+            assert not {"clientCode", "key", "orderNum", "tradeNum"}.intersection(item)
+        assert client.get("/api/portfolio/history").json()["items"][0]["confirmed_flow"] == "12.34"

@@ -19,8 +19,17 @@ def fields(row, names):
     return {name: getattr(row, name) for name in names.split()}
 
 
+def empty_limit(row):
+    """Only confirmed zeros may disappear from the account view. None stays unknown."""
+    if isinstance(row, Cash):
+        return row.amount == row.locked == 0
+    return (row.quantity == row.locked_buy == row.locked_sell ==
+            row.locked_buy_value == row.locked_sell_value == 0)
+
+
 def position_view(s, row, settings):
-    data = fields(row, "ticker board exchange settlement instrument_type quantity locked_buy locked_sell")
+    data = fields(row, "ticker board exchange settlement instrument_type quantity locked_buy locked_sell "
+                       "locked_buy_value locked_sell_value")
     data.update(name=None, isin=None, currency=None, is_bond=row.instrument_type in ("BOND", "BONDS", "EURO_BONDS"),
                 clean_value=None, accrued=None,
                 acquisition_price=None, profit=None, share=None, quote_fresh=False, quote_time=None)
@@ -65,9 +74,13 @@ def position_view(s, row, settings):
 
 def portfolio_view(engine, settings):
     with Session(engine) as s:
-        positions = [position_view(s, row, settings) for row in s.scalars(select(Position).order_by(Position.ticker))]
-        balances = [fields(row, "currency exchange settlement amount locked") for row in
-                    s.scalars(select(Cash).order_by(Cash.currency, Cash.settlement))]
+        positions = [position_view(s, row, settings)
+                     for row in s.scalars(select(Position).order_by(Position.ticker)) if not empty_limit(row)]
+        cash_limits = list(s.scalars(select(Cash).order_by(Cash.currency, Cash.exchange, Cash.settlement)))
+        # A sole confirmed zero balance is meaningful, e.g. after a full withdrawal.
+        active_cash = [row for row in cash_limits if not empty_limit(row)]
+        balances = [fields(row, "currency exchange settlement amount locked")
+                    for row in active_cash or cash_limits]
         datasets = {row.key: fields(row, "last_attempt last_success coverage_start coverage_end result complete error")
                     for row in s.scalars(select(Dataset))}
         control = s.get(Control, 1)
@@ -95,6 +108,9 @@ def portfolio_view(engine, settings):
             bonds_total = sum((r["clean_value"] + r["accrued"] for r in bonds), Decimal(0))
         if valid:
             total_currency = next(iter(contexts))[0]
+            if not positions:
+                # The complete account snapshot contains cash alone.
+                bonds_total, bonds_currency = Decimal(0), total_currency
             total = cash_total + sum((r["clean_value"] + r["accrued"] for r in positions), Decimal(0))
             if total > 0:
                 for r in positions:
@@ -119,10 +135,27 @@ def portfolio_view(engine, settings):
                     coupons=coupons, profit=profit)
 
 
+def confirmed_flow(row):
+    """Signed, confirmed cash movements only. Keep the original API amount separately."""
+    if row.status != "Approved" or row.amount is None or not row.currency:
+        return None
+    if row.kind in ("Commission", "PayOut"):
+        return -abs(row.amount)
+    if row.kind in ("PayIn", "Dividend", "Coupon", "CouponPayment", "Amortization", "Redemption"):
+        return row.amount
+    return None
+
+
 def history_view(engine, kind, offset, limit):
     model, names = ((Trade, "ticker board side date quantity price price_currency settlement_currency accrued volume")
                     if kind == "trades" else (Operation, "kind status date currency amount ticker"))
     with Session(engine) as s:
         count = s.scalar(select(func.count()).select_from(model))
         rows = s.scalars(select(model).order_by(model.date.desc(), model.key).offset(offset).limit(limit))
-        return {"items": [fields(r, names) for r in rows], "count": count}
+        items = []
+        for row in rows:
+            data = fields(row, names)
+            if model is Operation:
+                data["confirmed_flow"] = confirmed_flow(row)
+            items.append(data)
+        return {"items": items, "count": count}
