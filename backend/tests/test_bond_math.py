@@ -50,6 +50,29 @@ def test_round_once_per_level_and_count_units_in_lots():
     assert result["maximum"]["lots"] == 2
 
 
+@pytest.mark.parametrize("rate,fee,total", [("0", "0.00", "993.28"), ("0.05", "0.50", "993.78")])
+def test_one_kopeck_at_second_ask_and_depth_limit(rate, fee, total):
+    terms = Terms(D("250"), D("2.28"), 1, D("0.01"))
+    asks = [Ask(D("98.41"), 3), Ask(D("98.43"), 1)]
+
+    def quote(budget):
+        return estimate(terms, asks=asks, lots=4, fee_pct=D(rate), budget=budget)
+
+    # 744.915 and 248.355 are rounded separately, then the fee is charged once.
+    exact = quote(D(total))
+    selected = exact["selected"]
+    assert [row["gross"] for row in selected["levels"]] == [D("744.92"), D("248.36")]
+    assert selected["rounding"] == D("0.01") and selected["fee"] == D(fee)
+    assert selected == exact["maximum"] and selected["total"] == D(total)
+    assert selected["remaining"] == 0 and exact["limited_by"] == "depth"
+    assert exact["next_shortfall"] is None
+
+    short = quote(D(total) - D("0.01"))
+    assert short["maximum"]["lots"] == 3 and short["maximum"]["remaining"] >= 0
+    assert short["limited_by"] == "budget" and short["next_shortfall"] == D("0.01")
+    assert short["selected"]["remaining"] == D("-0.01")
+
+
 def test_unknown_fee_is_not_free_even_with_budget():
     r = estimate(TERMS, price_pct=D("100"), lots=1, fee_pct=None, budget=D(1000))
     assert r["selected"]["gross"] == 708
