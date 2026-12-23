@@ -15,6 +15,9 @@ from app.integrations.moex.client import validate_instrument
 from app.market.service import MarketService
 from app.portfolio.api import portfolio_router
 from app.portfolio.reinvestment_api import reinvestment_router
+from app.portfolio.simulation import simulation_router
+from app.portfolio.virtual_api import virtual_router
+from app.portfolio.virtual_engine import start_scheduler
 from app.bonds.api import estimate_router
 from app.bonds.selection import selection_router
 
@@ -32,11 +35,16 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         logger.info("application_started")
+        scheduler = None
         if settings.market_auto_sync and database.dialect.name == "postgresql":
             market.start()
+            scheduler = start_scheduler(market)
         try:
             yield
         finally:
+            if scheduler:
+                market.stop.set()
+                scheduler.join()
             market.close()
             if owns_engine:
                 database.dispose()
@@ -48,6 +56,8 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(estimate_router(database, settings))
     app.include_router(selection_router(market))
     app.include_router(reinvestment_router(market))
+    app.include_router(simulation_router(market))
+    app.include_router(virtual_router(market))
 
     @app.middleware("http")
     async def request_log(request: Request, call_next):
@@ -84,7 +94,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @app.get("/api/info")
     def info():
         return {"name": "Investment App", "version": settings.version,
-                "stage": "M9", "environment": settings.environment,
+                "stage": "M10", "environment": settings.environment,
                 "trading_enabled": False}
 
     @app.get("/api/market/bonds/{secid}")

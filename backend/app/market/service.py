@@ -21,6 +21,8 @@ class MarketService:
         self.corporate = CorporateData()
         # Privately scoped by the confirmed account. Access under the portfolio control lock.
         self.bond_scans = {}
+        self.simulation_plans = {}
+        self.virtual_scans = {}
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="market-sync")
         self.guard = threading.Lock()
         self.pending = set()

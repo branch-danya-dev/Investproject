@@ -82,13 +82,19 @@ def process_book(engine, broker):
         return proceed
 
 
-def process_batch(engine, broker):
+def process_batch(engine, broker, *, simulation_step=None):
     """Pace a single reader below the BCS quota, regularly yielding to account sync."""
     deadline = monotonic() + 8
     for index in range(BOOK_BATCH):
         if index:
             sleep(0.3)
-        if monotonic() >= deadline or not process_book(engine, broker):
+        if monotonic() >= deadline:
+            break
+        # Both queues share the same request pacing and batch cap.
+        progress = simulation_step() if simulation_step else None
+        if progress is None:
+            progress = process_book(engine, broker)
+        if not progress:
             break
 
 

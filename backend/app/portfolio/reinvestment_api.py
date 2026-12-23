@@ -19,6 +19,7 @@ from app.portfolio.fees import current_profile
 from app.portfolio.models import ReinvestmentPolicy, SelectionLibrary
 from app.portfolio.performance import Incomplete
 from app.portfolio.reinvestment import Strategy, budget, ledger_snapshot
+from app.portfolio.simulation import remember_plan
 from app.portfolio.sync import digest
 
 
@@ -105,6 +106,8 @@ def process(session, market, request=None):
             result["plan"] = (propose(session, market, rule, strategy, summary, account.revision,
                                       request.page, request.restart)
                               if rule else dict(reason="no_rule"))
+            if result["plan"].get("items"):
+                remember_plan(session, market, account, result, strategy)
         return result
     except Incomplete as exc:
         return dict(**result, reason=str(exc))
