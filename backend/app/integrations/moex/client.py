@@ -182,6 +182,20 @@ class MoexClient:
         if not table(payload, "engines"):
             raise MarketError("moex_empty_index")
 
+    def last_bond_trade(self, ticker, board):
+        """Read the face and the last trade from the same board-specific ISS document."""
+        validate_instrument(ticker, board)
+        path = f"/iss/engines/stock/markets/bonds/boards/{board}/securities/{ticker}.json"
+        data = self._get(path, {"iss.only": "securities,marketdata",
+                                "securities.columns": "SECID,BOARDID,FACEVALUE,FACEVALUEONSETTLEDATE,"
+                                                      "LOTSIZE,FACEUNIT,CURRENCYID,MINSTEP,ACCRUEDINT",
+                                "marketdata.columns": "SECID,BOARDID,LAST,QTY,VALUE,YIELD,SYSTIME"})
+        security, trade = table(data, "securities"), table(data, "marketdata")
+        for rows in (security, trade):
+            if len(rows) != 1 or (rows[0].get("SECID"), rows[0].get("BOARDID")) != (ticker, board):
+                raise MarketError("trade_identity_unverified")
+        return security[0], trade[0]
+
     def corporate_board(self):
         payload = self._get("/iss/engines/stock/markets/bonds/boards/TQCB/securities.json",
                             {"iss.only": "securities,marketdata",
