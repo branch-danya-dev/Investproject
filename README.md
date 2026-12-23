@@ -2,7 +2,7 @@
 
 Личный инвестиционный кабинет. Рабочее техническое имя до выбора названия. Цель первой версии — проверить на собственном счёте полезность инструментов учёта и автоматизации облигаций; коммерциализация не входит в текущий план.
 
-**Текущий этап — M9. План реинвестирования.** Кабинет получает данные БКС только для чтения. Торговля отключена. [План развития M4–M11](docs/roadmap.md) · [Открытые проверки M4](docs/dev-history/M4-portfolio-engine.md) · [Приёмка M5](docs/dev-history/M5-bond-math.md) · [Приёмка M6](docs/dev-history/M6-cash-flows.md) · [Приёмка M7](docs/dev-history/M7-bond-events.md) · [Приёмка M8](docs/dev-history/M8-bond-selection.md) · [Журнал M9](docs/dev-history/M9-reinvestment-plan.md).
+**M9 принят. Следующий этап — симуляция стратегии.** Кабинет получает данные БКС только для чтения. Торговля отключена. [План развития M4–M11](docs/roadmap.md) · [Открытые проверки M4](docs/dev-history/M4-portfolio-engine.md) · [Приёмка M5](docs/dev-history/M5-bond-math.md) · [Приёмка M6](docs/dev-history/M6-cash-flows.md) · [Приёмка M7](docs/dev-history/M7-bond-events.md) · [Приёмка M8](docs/dev-history/M8-bond-selection.md) · [Приёмка M9](docs/dev-history/M9-reinvestment-plan.md).
 
 ## Быстрый запуск
 
