@@ -104,6 +104,11 @@ def screen_all(session, market, rule, revision, limit, gaps, pricing, restart):
         # Re-read all finalists in one fresh transaction, including market and exposure checks.
         return dict(pending="final", count=len(scan.finalists), waiting=len(scan.finalists), scan=scan.progress())
 
+    # M8 checks the whole budget. A changed ask can still exceed the smaller M9 line limit.
+    for row in outcome["matches"]:
+        if row["total"] > limit:
+            outcome["rejected"].append(dict(secid=row["secid"], name=row["name"], reason="purchase_limit"))
+    outcome["matches"] = [row for row in outcome["matches"] if row["total"] <= limit]
     if outcome["rejected"]:
         previous = {i[0] for i in scan.finalists}
         for row in outcome["rejected"]:

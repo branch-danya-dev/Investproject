@@ -684,6 +684,28 @@ def test_full_scan_uses_all_windows_and_one_budget_and_refreshes_prices(db):
     market.close()
 
 
+def test_final_price_above_issue_limit_frees_a_slot_for_the_next_bond(db):
+    market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
+    with Session(db) as s, s.begin():
+        for i in range(12):
+            add_bond(s, f"R{i:02d}", 3, "79")
+        s.flush()
+        assert scan_plan(s, market, limit="850")["pending"] == "scan"
+        assert scan_plan(s, market, limit="850")["pending"] == "final"
+        # Still fits the total budget, but a lot no longer fits the per-issue cap.
+        s.get(AskSnapshot, ("LATER", BOARD)).asks = [["90", 5]]
+        s.get(AskSnapshot, ("R11", BOARD)).asks = [["75", 5]]
+        s.flush()
+        assert scan_plan(s, market, limit="850")["pending"] == "final"
+        result = scan_plan(s, market, limit="850")
+        assert result["items"][0]["secid"] == "R11"
+        assert result["scan"]["fresh"] == 12 and result["scan"]["replacements"] == 1
+        assert {i["secid"] for i in result["skipped"] if i["reason"] == "purchase_limit"} == {"EARLY", "LATER"}
+        assert all(i["secid"].startswith("R") and i["total"] <= 850 for i in result["items"])
+        assert len(result["items"]) == 2
+    market.close()
+
+
 def test_finalists_fail_closed_and_are_replaced_without_old_quotes(db):
     market = MarketService(db, Settings(database_url="sqlite://", market_auto_sync=False))
     with Session(db) as s, s.begin():
