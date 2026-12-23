@@ -361,6 +361,68 @@ def test_old_pending_deposit_is_rechecked_and_settled_once(db, settings):
     assert result["items"][0]["confirmed_flow"] == Decimal(20)
 
 
+def test_deposit_settlement_across_history_outage_and_restart(tmp_path, settings, monkeypatch):
+    """The broker's cash snapshot can update before the operation history recovers."""
+    url = f"sqlite:///{tmp_path / 'portfolio.sqlite'}"
+    clock = datetime(2026, 2, 5, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.portfolio.sync.now", lambda: clock)
+    broker = Broker()
+    broker.trades = lambda a, b: TradeHistory([], 0, True)
+    transfer = dict(id="synthetic-transfer", type="PayIn", currency="RUB", sum="25.75",
+                    date="2026-02-04T10:00:00Z", status="InProgress")
+    broker.operations = lambda a, b: OperationHistory([transfer], 2, "empty_page")
+    cash_row = balance()
+    broker.limits = lambda: {"depoLimit": [], "moneyLimits": [cash_row]}
+
+    def history_unavailable(a, b):
+        raise BrokerError("broker_unavailable")
+
+    engine = create_engine(url)
+    try:
+        Base.metadata.create_all(engine)
+        with Session(engine) as session, session.begin():
+            session.add(Control(id=1, state="idle"))
+        sync = PortfolioSync(engine, settings, lambda: nullcontext(broker))
+        sync.run()
+        before = portfolio_view(engine, settings)
+        assert before["total"] == Decimal("100.25")
+        previous = history_view(engine, "operations", 0, 10)
+        assert previous["count"] == 1 and previous["items"][0]["confirmed_flow"] is None
+
+        clock = datetime(2026, 2, 6, tzinfo=timezone.utc)
+        cash_row["quantity"]["value"] = "126.00"
+        broker.operations = history_unavailable
+        sync.run()
+        partial = portfolio_view(engine, settings)
+        assert partial["cash_total"] == partial["total"] == Decimal("126.00")
+        assert partial["datasets"]["operations"]["result"] == "failed"
+        assert partial["datasets"]["operations"]["last_attempt"] > before["datasets"]["operations"]["last_success"]
+        assert (partial["datasets"]["operations"]["last_success"] ==
+                before["datasets"]["operations"]["last_success"])
+        assert history_view(engine, "operations", 0, 10) == previous
+    finally:
+        engine.dispose()
+
+    engine = create_engine(url)
+    try:
+        assert history_view(engine, "operations", 0, 10) == previous
+        assert portfolio_view(engine, settings)["total"] == Decimal("126.00")
+        clock = datetime(2026, 2, 7, tzinfo=timezone.utc)
+        broker.operations = lambda a, b: OperationHistory([{**transfer, "status": "Approved"}], 2, "empty_page")
+        restarted = PortfolioSync(engine, settings, lambda: nullcontext(broker))
+        for _ in range(2):
+            restarted.run()
+            view = portfolio_view(engine, settings)
+            assert view["datasets"]["operations"]["result"] == "success"
+            assert view["cash_total"] == view["total"] == Decimal("126.00")
+            assert view["cash"][0]["locked"] == Decimal("10")
+            history = history_view(engine, "operations", 0, 10)
+            assert history["count"] == 1
+            assert history["items"][0]["confirmed_flow"] == Decimal("25.75")
+    finally:
+        engine.dispose()
+
+
 def test_closed_bond_is_not_refreshed_as_an_open_position(db, settings, monkeypatch):
     from app.portfolio import worker
     broker = Broker()
