@@ -1,6 +1,7 @@
 """Synthetic private selection using the real M5/M6 calculation and book queue."""
 from datetime import datetime, timedelta
 from decimal import Decimal as D
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.bonds.books import process_book
 from app.bonds.payments import MOSCOW
+from app.bonds.reinvestment import propose
 from app.bonds.selection import BOARD, FIXED, Criteria, compare, rank
 from app.config import Settings
 from app.main import create_app
@@ -476,3 +478,36 @@ def test_rules_roundtrip_concurrent_update_and_account_separation(api, db):
     assert len(api.get(LIBRARY).json()["rules"]) == 1
     assert api.post(LIBRARY, json=dict(remove, account_revision="c" * 32)).json()["rules"] == []
     assert api.get(LIBRARY).json()["revision"] is None
+
+
+@pytest.mark.parametrize("issuer_cap,group_cap,expected", [
+    ("4000", "1500", "group_limit"), ("1500", "4000", "issuer_limit"), ("4000", "4000", None),
+])
+def test_single_reinvestment_plan_uses_shared_limits(db, corporate_market, issuer_cap, group_cap, expected):
+    rule = Criteria(**{**INPUT, "budget": "4000", "corporate":
+        dict(LIMITS, min_turnover="0", issuer_cap=issuer_cap, groups=[dict(GROUP, cap=group_cap)])})
+    with Session(db) as s, s.begin():
+        s.add(FeeProfile(id=1, revision="a"*32, account_tag="test", checked_at=now()))
+        s.flush()
+        strategy = SimpleNamespace(purchase_limit="1500")
+        plan = propose(s, corporate_market, rule, strategy, {"available": D(3500)}, "a"*32)
+    assert plan["budget"] == 3500 and plan["remaining"] + plan["total"] == 3500
+    assert len(plan["items"]) == (1 if expected else 2)
+    assert plan["total"] == D("1007.01") * len(plan["items"])
+    if expected:
+        assert plan["skipped"][0]["reason"] == expected
+    for item in plan["items"]:
+        assert item["lots"] == 1 and item["annual_pct"] > 0
+        assert all(g["after"] <= g["cap"] for g in item["impacts"])
+
+
+def test_reinvestment_distinct_issuers_share_group_limit(db, corporate_market):
+    cache = corporate_market.corporate
+    cache.ratings[OTHER, LINKED] = cache.ratings[OTHER, INN]
+    rule = Criteria(**INPUT, corporate=dict(LIMITS, min_turnover="0", groups=[dict(GROUP, cap="1800")]))
+    with Session(db) as s, s.begin():
+        s.get(Instrument, (OTHER, "TQCB")).issuer_inn = LINKED
+        s.flush()
+        plan = propose(s, corporate_market, rule, SimpleNamespace(purchase_limit="1700"), {"available": D(5000)}, None)
+    assert plan["budget"] == 2000 and plan["outside"] == 3000
+    assert plan["total"] == D("1007.01") and plan["skipped"][0]["reason"] == "group_limit"

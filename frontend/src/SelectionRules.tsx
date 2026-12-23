@@ -58,6 +58,7 @@ export function RuleLibrary({ request, onFailure, account, values, index, change
         return;
       }
       setLibrary(data);
+      window.dispatchEvent(new Event('selection-rules-changed'));
       setPicked(action === 'delete' ? '' : payload.name);
       setMessage(action === 'delete' ? 'Правило удалено. Поля сценария сохранены на экране.' : 'Правило сохранено для этого счёта.');
     } catch (e) { setMessage('Правило не удалось изменить. Обновите список.'); onFailure(e); }

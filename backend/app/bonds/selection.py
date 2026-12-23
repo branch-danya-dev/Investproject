@@ -154,7 +154,7 @@ def rank(rows, goal):
     return sorted(rows, key=priority)
 
 
-def run_comparison(session, market, scenarios, page, account_revision=None):
+def run_comparison(session, market, scenarios, page, account_revision=None, *, pricing=None):
     """Build a union before pagination, then read each book and payment schedule only once."""
     settings, at = market.settings, now()
     today = at.astimezone(MOSCOW).date()
@@ -246,6 +246,9 @@ def run_comparison(session, market, scenarios, page, account_revision=None):
             waiting += 1
             continue
         book = quote[0].book
+        if pricing is not None:
+            # Only for a caller in this transaction. ORM rows never enter the API response.
+            pricing[issue.secid] = quote
         stamp = aware(book.source_time)
         deadlines.append(stamp + TTL)
         item["book_at"] = stamp.isoformat()

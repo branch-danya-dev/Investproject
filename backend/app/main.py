@@ -14,6 +14,7 @@ from app.integrations.moex.client import MoexClient, MarketError, json_safe
 from app.integrations.moex.client import validate_instrument
 from app.market.service import MarketService
 from app.portfolio.api import portfolio_router
+from app.portfolio.reinvestment_api import reinvestment_router
 from app.bonds.api import estimate_router
 from app.bonds.selection import selection_router
 
@@ -46,6 +47,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     app.include_router(portfolio_router(database, settings))
     app.include_router(estimate_router(database, settings))
     app.include_router(selection_router(market))
+    app.include_router(reinvestment_router(market))
 
     @app.middleware("http")
     async def request_log(request: Request, call_next):
@@ -82,7 +84,7 @@ def create_app(settings: Settings | None = None, engine: Engine | None = None) -
     @app.get("/api/info")
     def info():
         return {"name": "Investment App", "version": settings.version,
-                "stage": "M8", "environment": settings.environment,
+                "stage": "M9", "environment": settings.environment,
                 "trading_enabled": False}
 
     @app.get("/api/market/bonds/{secid}")
