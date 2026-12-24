@@ -14,6 +14,8 @@ from app.market.sync import Synchronizer, aware, now
 from app.market.models import Instrument
 from app.portfolio.fees import refresh_account
 from app.portfolio.simulation_worker import process_simulation
+from app.portfolio.review_worker import process_review
+from app.portfolio.confirmation_worker import process_confirmation
 from app.portfolio.models import Control, FeeProfile, Position
 from app.portfolio.sync import PortfolioSync, worker_lock
 
@@ -64,6 +66,14 @@ def tick(engine, settings, broker, *, startup=False):
         return True
 
 
+def check_line(engine, settings, broker):
+    decision = process_confirmation(engine, settings, broker)
+    if decision is not None:
+        return decision
+    reviewed = process_review(engine, settings, broker)
+    return process_simulation(engine, settings, broker) if reviewed is None else reviewed
+
+
 def main():
     settings = Settings()
     engine = make_engine(settings)
@@ -88,7 +98,7 @@ def main():
                     startup = False
                 except Exception: print("portfolio_worker_retry", flush=True)
                 try:
-                    process_batch(engine, broker, simulation_step=lambda: process_simulation(engine, settings, broker))
+                    process_batch(engine, broker, simulation_step=lambda: check_line(engine, settings, broker))
                 except Exception: print("book_worker_retry", flush=True)
                 if settings.market_auto_sync and monotonic() >= next_market:
                     try: refresh_owned_market(engine, settings)

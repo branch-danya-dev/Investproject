@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="APP_", extra="ignore")
 
     environment: str = "local"
-    version: str = "0.10.0-m10"
+    version: str = "0.11.0-m11"
     # Optional: honor configured container proxies/CA for public ISS only.
     moex_trust_env: bool = False
     registry_ttl_seconds: int = 86400
@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     schedule_ttl_seconds: int = 86400
     market_request_interval: float = 0.35
     market_auto_sync: bool = True
+    manual_trading: bool = False
     portfolio_history_start: str = "2026-01-26T00:00:00"
     portfolio_sync_seconds: int = 900
     portfolio_access: Literal["password", "local"] = "password"

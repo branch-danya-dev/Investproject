@@ -21,6 +21,21 @@ x-backend: &backend
     APP_PORTFOLIO_SYNC_SECONDS: ${APP_PORTFOLIO_SYNC_SECONDS:-900}
     APP_PORTFOLIO_SESSION_SECONDS: ${APP_PORTFOLIO_SESSION_SECONDS:-28800}
 services:
+  bcs-token-check:
+    profiles: [diagnostics]
+    build:
+      context: ./backend
+    entrypoint: [python, -m, app.integrations.bcs.token_check]
+    command: ["--check-only"]
+    environment:
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Missing database password}
+      APP_PORTFOLIO_SYNC_SECONDS: ${APP_PORTFOLIO_SYNC_SECONDS:-900}
+      APP_MANUAL_TRADING: "false"
+      PGOPTIONS: "-c default_transaction_read_only=on"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: 'no'
   market-check:
     profiles: [diagnostics]
     build:

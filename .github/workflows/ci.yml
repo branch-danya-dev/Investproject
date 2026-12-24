@@ -30,6 +30,13 @@ jobs:
       - run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - run: npm test && npm run build
       - run: npm audit
+  windows-token-store:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Windows token storage with local fixtures
+        shell: powershell
+        run: .\scripts\test-bcs-token-store.ps1
   compose-smoke:
     runs-on: ubuntu-latest
     env:

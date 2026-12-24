@@ -122,6 +122,8 @@ def _auth_rejection(response: httpx.Response) -> str:
 
 
 class BcsReadOnly:
+    _client_id = "trade-api-read"
+
     def __init__(self, refresh_token: str, *, transport=None, clock=monotonic, pause=sleep):
         if not refresh_token.strip():
             raise BrokerError("token_required")
@@ -163,7 +165,7 @@ class BcsReadOnly:
     def _authorize(self):
         if self._access and self._clock() < self._expires:
             return
-        response = self._send("POST", AUTH, data={"client_id": "trade-api-read",
+        response = self._send("POST", AUTH, data={"client_id": self._client_id,
                               "grant_type": "refresh_token", "refresh_token": self._refresh})
         if response.status_code == 400:
             raise BrokerError("refresh_rejected", diagnostic=_auth_rejection(response))

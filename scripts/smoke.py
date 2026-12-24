@@ -16,7 +16,7 @@ def run(base: str):
     assert json.loads(get('/api/health/live')) == {'status': 'ok'}
     assert json.loads(get('/api/health/ready')) == {'status': 'ok', 'database': 'ok', 'schema': 'current'}
     info = json.loads(get('/api/info'))
-    assert info['stage'] == 'M10' and info['trading_enabled'] is False
+    assert info['stage'] == 'M11' and info['trading_enabled'] is False
     try:
         get('/api/portfolio')
     except HTTPError as exc:

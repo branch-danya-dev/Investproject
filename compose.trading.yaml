@@ -1,0 +1,26 @@
+# Optional overlay. Trading credentials are mounted only in this private worker.
+services:
+  backend:
+    environment:
+      APP_MANUAL_TRADING: "true"
+      APP_PORTFOLIO_ACCESS: ${APP_PORTFOLIO_ACCESS:-password}
+  order-worker:
+    build:
+      context: ./backend
+    command: [python, -m, app.portfolio.execution_worker]
+    environment:
+      APP_MANUAL_TRADING: "true"
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Missing database password}
+      APP_PORTFOLIO_ACCESS: ${APP_PORTFOLIO_ACCESS:-password}
+      APP_PORTFOLIO_HISTORY_START: ${APP_PORTFOLIO_HISTORY_START:-2026-01-26T00:00:00}
+      APP_PORTFOLIO_SYNC_SECONDS: ${APP_PORTFOLIO_SYNC_SECONDS:-900}
+      BCS_VERIFIED_PERCENT_BOARDS: ${BCS_VERIFIED_PERCENT_BOARDS:-}
+    secrets:
+      - bcs_trade
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+secrets:
+  bcs_trade:
+    file: ${BCS_TRADE_TOKEN_FILE:?Use a private file outside this project}
