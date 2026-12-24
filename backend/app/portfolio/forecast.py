@@ -1,21 +1,25 @@
 """Read-only run-off of existing bonds and a separate, owner-defined cash scenario."""
-from datetime import date
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.bonds.math import ZERO
 from app.bonds.payments import MOSCOW
 from app.market.models import Instrument
 from app.market.sync import now
-from app.portfolio.models import Position
 from app.portfolio.projection import KINDS, held_events, payments_by_month
-from app.portfolio.view import empty_limit, portfolio_view
+from app.portfolio.view import portfolio_view
 
 PERCENT = r"^(?:100(?:\.0{1,2})?|[0-9]{1,2}(?:\.[0-9]{1,2})?)$"
 CENT = Decimal("0.01")
+
+
+class Holding(NamedTuple):
+    ticker: str
+    board: str
+    quantity: Decimal
 
 
 class Scenario(BaseModel):
@@ -78,29 +82,27 @@ def forecast(engine, settings, choice):
                 not view["payments"]["positions_current"] or view["payments"]["as_of"] != today.isoformat()):
             return dict(reason="sync", months=[])
         missing, events, lots = set(), [], {}
-        positions = [p for p in session.scalars(select(Position).order_by(Position.ticker))
-                     if not empty_limit(p)]
-        for row, item in zip(positions, view["positions"], strict=True):
-            if row.quantity == 0:
-                continue
-            if (not item["is_bond"] or view["payments"]["excluded"] or not row.quantity or
-                    row.quantity < 0 or row.quantity != row.quantity.to_integral_value()):
+        positions = [p for p in view["positions"] if p["quantity"] != 0]
+        excluded = {(p["ticker"], p["board"]) for p in view["payments"]["excluded"]}
+        for item in positions:
+            symbol, board = item["ticker"], item["board"]
+            if not item["is_bond"] or (symbol, board) in excluded or symbol in lots:
                 missing.update(KINDS)
                 continue
+            row = Holding(symbol, board, item["quantity"])
             issue = session.get(Instrument, (row.ticker, row.board))
             rows, gaps, _ = held_events(session, settings, row, issue, today, at)
             missing.update(gaps)
             events.extend(rows)
-            if item["nominal"] and item["nominal"] > 0 and item["clean_value"] is not None:
+            if (item["nominal"] and item["nominal"] > 0 and item["clean_value"] and item["clean_value"] > 0
+                    and item["accrued"] is not None and item["accrued"] >= 0):
                 lots[row.ticker] = dict(clean=item["clean_value"], accrued=item["accrued"],
                                         face=item["nominal"] * row.quantity)
-        windows = payments_by_month(today, events, missing)
+        horizon = f"{today.year + choice.years:04d}-{today.month:02d}"
+        windows = payments_by_month(today, [e for e in events if e["date"][:7] < horizon], missing,
+                                    years=choice.years)
         months = [dict(month=m["month"], events=m["events"], before=m["before"])
                   for window in windows[:choice.years] for m in window["months"]]
-        while len(months) < choice.years * 12:
-            start = date(today.year + len(months) // 12, today.month, 1)
-            for m in payments_by_month(start, [], missing)[0]["months"]:
-                months.append(dict(month=m["month"], events=[], before=m["before"]))
         profile = view["fee_profile"]
         fee = (Decimal(choice.fee) if choice.fee is not None else
                ZERO if profile and profile["plan"] == "investor" and profile["confirmed_at"] else None)
@@ -108,7 +110,7 @@ def forecast(engine, settings, choice):
         if missing or any(m["before"]["total"] is None for m in months):
             reason = "schedule"
         elif (view["currency"] != "RUB" or view["total"] is None or view["free"] is None or
-              len(lots) != sum(p.quantity != 0 for p in positions)):
+              len(lots) != len(positions)):
             reason = "valuation"
         elif fee is None and Decimal(choice.reinvest):
             reason = "fee"

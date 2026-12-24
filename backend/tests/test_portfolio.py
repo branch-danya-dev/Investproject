@@ -511,6 +511,18 @@ def test_forecast_runs_without_a_plan_and_separates_principal(db, settings):
     assert months[2]["before"]["redemption"] == 2400
     assert months[-1]["base"] == months[-1]["scenario"] == Decimal("3154.25")
     assert forecast(db, settings, scenario.model_copy(update={"reinvest": "50"}))["reason"] == "fee"
+    reinvest = scenario.model_copy(update={"reinvest": "100", "annual": "12", "fee": "0"})
+    path = forecast(db, settings, reinvest)["months"]
+    assert path[1]["invested"] == 630 and path[1]["interest"] == 0
+    assert path[2]["interest"] == Decimal("6.30") and path[2]["scenario"] == Decimal("3160.55")
+    assert path[2]["invested"] == Decimal("3060.30")
+    assert path[3]["interest"] == Decimal("36.90")
+    with Session(db) as s, s.begin():
+        s.get(Snapshot, (key["secid"], key["board"])).source_time = (now() - timedelta(minutes=6)).isoformat()
+        s.scalar(select(Cash)).locked = None
+    stale = portfolio_view(db, settings)
+    assert stale["market"] is None and stale["locked"] is stale["free"] is None
+    assert forecast(db, settings, scenario)["reason"] == "valuation"
     with Session(db) as s, s.begin():
         s.get(ScheduleEvent, ("SU26238RMFS4", "TQOB", "0")).amount = None
     result = forecast(db, settings, scenario)

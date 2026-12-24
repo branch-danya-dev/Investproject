@@ -86,8 +86,9 @@ export function Home({ data: d, advice, go }: Props & { advice: Advice; go: Navi
       </svg>
       <span className="label">Стоимость портфеля</span>
       <div className="total">{money(d.total, d.currency)}</div>
-      <div className="result">Результат за вычетом вводов и выводов
+      <div className="result">Результат с учётом пополнений и выводов
         <b>{money(d.performance.result)}{d.performance.return_pct != null && '  ·  ' + fixedAmount(d.performance.return_pct, ' %')}</b>
+        {d.performance.start && d.performance.end && <small>{dateLabel(d.performance.start)} — {dateLabel(d.performance.end)} · за период</small>}
       </div>
       <div className="figures">
         <div><span><Icon name="bond"/>Облигации с НКД</span><strong>{money(d.bonds_total, d.bonds_currency)}</strong></div>

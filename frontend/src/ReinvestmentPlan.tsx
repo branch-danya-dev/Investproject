@@ -34,7 +34,7 @@ type State = { account_revision: string; revision: string | null; library_revisi
   rules: string[]; settings: Strategy | null; enabled: boolean; summary?: Summary; plan?: Plan; reason?: string };
 type Action = 'preview' | 'save' | 'pause' | 'plan';
 export type Advice = { title: string; detail: string; available?: string; reserve?: string; rule?: string | null;
-  suggestions: boolean; enabled: boolean; loading: boolean };
+  loading: boolean };
 type Props = { eligible: boolean; hold: boolean;
   children: (advice: Advice, panel: React.ReactNode, journals: React.ReactNode) => React.ReactNode;
   request: SelectionRequest; account: string | null; sync: string; onFailure: (e: unknown) => void };
@@ -96,7 +96,7 @@ function Proposal({ plan, time, move, busy }: { plan: Plan; time: number; move: 
     {plan.scan ? <p className="muted">Поиск с {date(plan.scan.started_at)} МСК. Предварительно прошли {plan.scan.passed}.
       Подтверждены на финальных ценах {plan.scan.fresh}. Группы проверены последовательно. В плане до 12 выпусков.</p> :
       plan.universe > plan.page_size && <p className="muted">У каждой группы свой вариант на весь бюджет. При переходе он заменит текущий.</p>}
-    {expired ? <div className="reserve"><p role="status">Цены устарели. Сравнение ниже относится к расчёту на {date(plan.as_of)} МСК.</p>
+    {expired ? <div className="reserve"><p role="status">Цены устарели или неполны. Последний расчёт от {date(plan.as_of)} МСК.</p>
       <button disabled={busy} onClick={() => move(plan.page)}>Обновить цены</button></div> : <>
     <p><b>В плане {fixedAmount(plan.total)}</b> · останется {fixedAmount(plan.remaining)} из {fixedAmount(plan.budget)}</p>
     <p className="muted">Приоритет · {plan.comparison.coupon_goal && 'сократить дефицит купонов, затем '}
@@ -129,6 +129,7 @@ export function ReinvestmentPlan({ request, sync, account, onFailure, eligible, 
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [time, setTime] = useState(Date.now);
+  const [accountSync, setAccountSync] = useState('');
   const [confirm, setConfirm] = useState<Action | null>(null);
   const run = useRef<AbortController | null>(null);
   const timer = useRef<number | undefined>(undefined);
@@ -242,6 +243,7 @@ export function ReinvestmentPlan({ request, sync, account, onFailure, eligible, 
       if (controller.signal.aborted) return;
       const data = result as State | { error: string };
       if ('error' in data || data.account_revision !== account) { setStatus(message('account_changed')); return; }
+      setAccountSync(sync);
       const owner = draftOwner.current;
       if (owner?.account_revision === account && owner.revision === data.revision &&
           owner.library_revision === data.library_revision) {
@@ -252,10 +254,10 @@ export function ReinvestmentPlan({ request, sync, account, onFailure, eligible, 
       draftOwner.current = null;
       setDraft(initialDraft(data.settings, data.enabled)); setState(data);
       if (data.reason) setStatus(message(data.reason));
-      else if (data.enabled && data.settings?.rule && document.visibilityState === 'visible') void send('plan', data);
+      else if (eligible && !hold && data.enabled && data.settings?.rule && document.visibilityState === 'visible') void send('plan', data);
     }).catch(e => { if (!controller.signal.aborted) { setStatus('Не удалось загрузить настройки.'); onFailure(e); } });
     return cancel;
-  }, [sync, account, version]);
+  }, [sync, account, version, hold, eligible]);
   const expiry = state?.plan && 'expires_at' in state.plan ? state.plan.expires_at : null;
   useEffect(() => {
     if (!expiry) return;
@@ -263,13 +265,14 @@ export function ReinvestmentPlan({ request, sync, account, onFailure, eligible, 
     return () => window.clearInterval(id);
   }, [expiry]);
 
-  const plan = state?.account_revision === account ? state.plan : undefined;
+  const plan = accountSync === sync && state?.account_revision === account ? state.plan : undefined;
   const ready = eligible && !hold && !status && plan && 'items' in plan &&
+    (!plan.items.length || (!!plan.expires_at && remainingSeconds(plan.expires_at, time) > 0)) &&
     plan.items.every(r => priced(r, plan.expires_at, time)) ? plan : null;
   const pick = !editing && state?.enabled && !busy && ready?.items[0];
   const waiting = !state && !!account && !status;
   const detail = hold ? 'Вы решили пропустить покупку в этом сеансе. Деньги остаются на счёте.' :
-    !eligible ? 'Для подбора нужны свежие остатки, полная история и оценка портфеля.' :
+    !eligible ? 'Для подбора нужны связь с сервисами, сверенные операции и свежая оценка счёта.' :
     status || (waiting || busy ? 'Проверяем условия и доступные цены.' :
     editing ? 'Предпросмотр не меняет сохранённые правила.' :
     !state?.enabled ? 'План пока выключен. Выберите правило подбора и задайте денежный резерв.' :
@@ -279,7 +282,7 @@ export function ReinvestmentPlan({ request, sync, account, onFailure, eligible, 
       ' годовых до налогов. Цены ещё ' + remainingSeconds(ready!.expires_at!, time) + ' с.' :
     'Нет подходящих выпусков с подтверждённой свежей ценой.');
   const advice = { title: pick ? 'Рассмотреть ' + pick.name : 'Оставить деньги на счёте', detail,
-    suggestions: !!pick, enabled: !!state?.enabled, loading: waiting, rule: state?.settings?.rule,
+    loading: waiting, rule: state?.settings?.rule,
     available: eligible ? state?.summary?.available : undefined, reserve: state?.summary?.reserve ?? state?.settings?.reserve };
   const journals = <>
     {account && <OrderReviewJournal key={'review-' + account} request={request} account={account}
@@ -300,7 +303,7 @@ export function ReinvestmentPlan({ request, sync, account, onFailure, eligible, 
     </>}
     {state && <>
       {eligible && !hold && state.summary && <>
-        {state.plan && <Proposal plan={state.plan} time={time} busy={busy}
+        {plan && <Proposal plan={plan} time={time} busy={busy}
           move={(page, restart) => void send(editing ? 'preview' : 'plan', state, page, restart)}/>}
         {!state.plan && !state.settings?.rule && <p>{message('no_rule')}</p>}
       </>}
