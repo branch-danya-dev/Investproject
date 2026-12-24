@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { purchaseBody, confirmationBody, brokerLabels } from '../.test-build/orderReviews.js';
+import { purchaseBody, confirmationBody, brokerConnection, brokerLabels } from '../.test-build/orderReviews.js';
 import { parseInfo } from '../.test-build/health.js';
 
 const now = Date.parse('2026-12-24T11:00:00+03:00');
@@ -40,4 +40,10 @@ test('uncertainty, active, terminal and partial fills have distinct names', () =
   const info = {name:'Investment App', version:'0.11', stage:'M11', environment:'local',trading_enabled:true};
   assert.deepEqual(parseInfo(info),info);
   assert.equal(parseInfo({...info, trading_enabled:'true'}),null);
+});
+
+test('account connectivity is separate from local storage and order permission', () => {
+  assert.equal(brokerConnection({...gate, configured:false}), 'Отправка отключена');
+  assert.equal(brokerConnection({...gate, online:false}), 'Связь со счётом не подтверждена');
+  assert.equal(brokerConnection({...gate, armed:false, boards:[]}), 'Счёт подтверждён');
 });

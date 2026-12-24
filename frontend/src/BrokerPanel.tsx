@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { amount, fixedAmount as rub } from './portfolioFormat';
-import { accessActive, brokerLabels, purchaseBody, tradeMessage,
+import { accessActive, brokerConnection, brokerLabels, purchaseBody, tradeMessage,
   type Execution, type Review, type TradeAccess, type BrokerOrder } from './orderReviews';
 import type { SelectionRequest } from './SelectionRules';
 import { reasonLabel } from './selection';
@@ -119,7 +119,7 @@ export function BrokerPanel({ account, access, request, reviews, time, refresh, 
   }
 
   if (!state) return <p role="status">{notice || 'Проверяем связь с журналом заявок. Отправка недоступна.'}</p>;
-  if (!state.configured && !state.orders.length) return <p className="muted">Отправка в БКС отключена. Доступны локальные проверки.</p>;
+  const connection = brokerConnection(state);
   const base = { account_revision: account, generation: access?.generation };
   const enabled = state.configured && state.online && unlocked && !!state.epoch;
   const armKey = 'arm/' + state.epoch + '/' + access?.generation;
@@ -130,9 +130,16 @@ export function BrokerPanel({ account, access, request, reviews, time, refresh, 
   }
   const done = state.orders.filter(o => !o.active);
   return <section className="broker-panel" aria-label="Реальные заявки в БКС">
-    <div className="panel-heading"><b>Реальные заявки в БКС</b>
-      <span>{!state.configured ? 'Режим выключен' : !state.online ? 'Нет связи со счётом' :
-        enabled && state.armed ? 'Ручная отправка разрешена' : 'Новые покупки остановлены'}</span></div>
+    <div className="panel-heading"><b>Торговый доступ БКС</b>
+      <span role="status">{connection}</span></div>
+    {!state.configured && <details>
+      <summary>Как проверить или заменить токен в Windows</summary>
+      <p>Откройте <code>scripts\manage-bcs-trade-token.cmd</code> в папке проекта.
+        В этом окне можно сохранить токен после проверки счёта, повторно проверить его или удалить с ПК.</p>
+      <p>Сохранение не включает торговлю. Вводите токен только в локальном окне Windows.</p>
+    </details>}
+    {state.configured && state.online && <p>{enabled && state.armed
+      ? 'Ручная отправка разрешена' : 'Новые покупки остановлены'}</p>}
     {state.configured && !state.online && <p className="simulation-note">Нет подтверждения от торгового процесса. Проверяйте активные заявки в БКС.</p>}
     {state.online && !unlocked && <p>Для отправки или отмены откройте доступ отдельным паролем.</p>}
     {enabled && !state.busy && !state.armed && (state.boards.length === 0 ?
@@ -175,6 +182,7 @@ export function BrokerPanel({ account, access, request, reviews, time, refresh, 
       <details><summary>Завершённые проверки и заявки ({done.length})</summary>{done.map(show)}</details>
     </>}
     {notice && <p role="status">{notice}</p>}
-    <button disabled={busy} onClick={reset}>Обновить статус заявок</button>
+    <button disabled={busy} onClick={reset}>{state.configured || state.orders.length
+      ? 'Обновить статус заявок' : 'Обновить статус подключения'}</button>
   </section>;
 }

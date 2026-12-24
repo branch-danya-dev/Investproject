@@ -137,3 +137,22 @@ def test_cli_disallows_secret_arguments_and_hides_internal_errors(monkeypatch, c
     monkeypatch.setattr(token_check, "make_engine", broken)
     monkeypatch.setattr(token_check.sys, "argv", ["check","--check-only"])
     assert token_check.main() == 1 and capsys.readouterr().out == "check_failed\n"
+
+
+@pytest.mark.parametrize("condition", ["stale", "worker", "mixed", "order"])
+def test_local_removal_guard_needs_no_live_profile_or_credentials(database, condition, monkeypatch, capsys):
+    with Session(database) as s, s.begin():
+        s.get(FeeProfile, 1).checked_at = now() - timedelta(days=1)
+        if condition == "worker":
+            s.add(TradingGate(id=1, epoch="b"*32, heartbeat=now(), boards=[]))
+    if condition == "mixed":
+        monkeypatch.setenv("BCS_TRADE_TOKEN_FILE", "unexpected")
+    if condition == "order":
+        # A nonempty active-order lookup must veto removal.
+        monkeypatch.setattr(Session, "scalar", lambda *args: "open")
+    monkeypatch.setattr(token_check, "sys", SimpleNamespace(argv=["check", "--can-remove"]))
+    monkeypatch.setattr(token_check, "Settings", lambda: CONFIG)
+    monkeypatch.setattr(token_check, "make_engine", lambda settings: database)
+    monkeypatch.setattr(token_check, "Probe", lambda *args: pytest.fail("No network"))
+    assert token_check.main() == (0 if condition == "stale" else 1)
+    assert capsys.readouterr().out == ("removal_allowed\n" if condition == "stale" else "not_ready\n")

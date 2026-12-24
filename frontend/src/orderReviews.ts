@@ -87,6 +87,12 @@ export type Execution = {
   configured: boolean; online: boolean; busy: boolean; armed: boolean; armed_at?: string | null;
   account_revision: string | null; epoch: string | null; boards: string[]; orders: BrokerOrder[];
 };
+// Only the live worker can confirm this account. A saved file is not proof of access.
+export function brokerConnection(state: Execution) {
+  if (!state.configured) return 'Отправка отключена';
+  return state.online ? 'Счёт подтверждён' : 'Связь со счётом не подтверждена';
+}
+
 export type BrokerOrder = {
   client_id: string; review_id: string; name: string; isin: string; board: string; quantity: number;
   limit: string; total: string; filled: number | null; average: string | null; requested_at: string;

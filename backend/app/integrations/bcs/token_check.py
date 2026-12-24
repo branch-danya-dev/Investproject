@@ -46,20 +46,23 @@ class Probe(BcsReadOnly):
         super().__init__(token, transport=ProbeTransport(transport))
 
 
-def binding(engine, settings):
+def binding(engine, settings, *, removal=False):
     if settings.manual_trading or any(os.environ.get(name) for name in (
             "BCS_READ_ONLY_REFRESH_TOKEN", "BCS_VERIFIED_PERCENT_BOARDS", "BCS_TRADE_TOKEN_FILE")):
         return None
     with Session(engine) as session, session.begin():
         if engine.dialect.name == "postgresql":
             session.execute(text("SET TRANSACTION READ ONLY"))
-        profile = current_profile(session, settings)
         gate = session.get(TradingGate, 1)
-        if not profile or (gate and gate.heartbeat and now() - aware(gate.heartbeat) < timedelta(seconds=30)):
+        if gate and gate.heartbeat and now() - aware(gate.heartbeat) < timedelta(seconds=30):
             return None
         if session.scalar(select(BrokerOrder.review_id).where(BrokerOrder.ended_at.is_(None)).limit(1)):
             return None
-        return profile.account_tag, profile.revision
+        # Removal must remain possible if broker access has expired.
+        if removal:
+            return True
+        profile = current_profile(session, settings)
+        return (profile.account_tag, profile.revision) if profile else None
 
 
 def check(engine, settings, stream=None, *, transport=None):
@@ -90,21 +93,24 @@ def check(engine, settings, stream=None, *, transport=None):
 
 def main():
     args = sys.argv[1:]
-    if args not in (["--check-only"], ["--stdin"]) or (args == ["--stdin"] and sys.stdin.isatty()):
+    if args not in (["--check-only"], ["--can-remove"], ["--stdin"]) or (args == ["--stdin"] and sys.stdin.isatty()):
         print("invalid_input")
         return 2
     try:
         settings = Settings()
         engine = make_engine(settings)
         try:
-            code = check(engine, settings, sys.stdin.buffer if args == ["--stdin"] else None)
+            if args == ["--can-remove"]:
+                code = "removal_allowed" if binding(engine, settings, removal=True) else "not_ready"
+            else:
+                code = check(engine, settings, sys.stdin.buffer if args == ["--stdin"] else None)
         finally:
             engine.dispose()
     except Exception:
         # Never include token fields, response bodies, account identifiers or connection details.
         code = "check_failed"
     print(code, flush=True)
-    return 0 if code in ("ready_without_token", "match_read_only_check") else 1
+    return 0 if code in ("ready_without_token", "match_read_only_check", "removal_allowed") else 1
 
 
 if __name__ == "__main__":
