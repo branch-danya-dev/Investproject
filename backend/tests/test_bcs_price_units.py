@@ -26,6 +26,23 @@ def test_bcs_card_amount_before_fees(face, tick, percent, accrued, clean, gross)
     assert result["execution_ready"] is False
 
 
+@pytest.mark.parametrize("face,tick,percent,accrued,clean,total", [
+    pytest.param("1000", "0.001", "49.497", "4.47", "494.97", "499.44", id="TQOB-SU26238RMFS4"),
+    pytest.param("1000", "0.01", "96.04", "0.76", "960.40", "961.16", id="TQCB-RU000A10C8C0"),
+    pytest.param("700", "0.01", "105.76", "1.38", "740.32", "741.70", id="TQCB-RU000A10ASC6"),
+])
+def test_bcs_limit_form_one_lot_preview(face, tick, percent, accrued, clean, total):
+    # BCS web form on 2026-12-24, one bond per lot, displayed commission zero.
+    # These are calculator inputs only. They cannot establish HTTP order price units.
+    terms = Terms(face=D(face), accrued=D(accrued), lot_size=1, tick=D(tick))
+    result = estimate(terms, lots=1, price_pct=D(percent), fee_pct=D("0"), budget=None)
+    row = result["selected"]
+    assert row["units"] == 1
+    assert row["clean"] == D(clean) and row["accrued"] == D(accrued)
+    assert row["fee"] == 0 and row["gross"] == row["total"] == D(total)
+    assert result["execution_ready"] is False
+
+
 def sample(board="TQCB"):
     issue = dict(SECID="TEST", BOARDID=board, FACEVALUE=750, FACEVALUEONSETTLEDATE=750, FACEUNIT="SUR",
                  CURRENCYID="RUB", LOTSIZE=1, MINSTEP=D("0.01"), ACCRUEDINT=D("1.45"))
