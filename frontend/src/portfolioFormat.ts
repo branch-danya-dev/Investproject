@@ -16,11 +16,11 @@ export function amount(value: string | null, currency?: string | null) {
   return currency ? formatted + ' ' + currency : formatted;
 }
 
-export function operationAmount(row: Entry) {
+export function operationAmount(row: Entry, format: (v: string | null, currency: string | null) => string = amount) {
   const flow = row.confirmed_flow;
-  if (flow == null) return amount(row.amount, row.currency);
+  if (flow == null) return format(row.amount, row.currency);
   const prefix = flow.startsWith('-') || /^0(?:\.0+)?$/.test(flow) ? '' : '+';
-  return prefix + amount(flow, row.currency);
+  return prefix + format(flow, row.currency);
 }
 
 // Round once for display. Do not lose kopecks in a JS number conversion.

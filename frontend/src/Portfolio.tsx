@@ -33,7 +33,7 @@ type Kind = 'operations' | 'trades';
 const names: Record<string, string> = { positions: 'Позиции', cash: 'Деньги', trades: 'Сделки', operations: 'Операции', other_assets: 'Прочие активы' };
 const operationNames: Record<string, string> = { PayIn: 'Пополнение', PayOut: 'Вывод', Commission: 'Комиссия',
   Dividend: 'Дивиденд', Coupon: 'Купон', CouponPayment: 'Купон', Amortization: 'Амортизация', Redemption: 'Погашение' };
-const date = (v: string | null) => v ? new Date(v).toLocaleString('ru-RU') : 'Нет данных';
+const date = (v: string | null) => v ? new Date(v).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) + ' МСК' : 'Нет данных';
 class SignedOut extends Error {}
 
 async function request(path: string, method = 'GET', body?: object, signal?: AbortSignal) {
@@ -234,7 +234,7 @@ function PortfolioPanel({ onHide, brand, diagnostics, healthy }: Shell & { onHid
             <h3>Денежные остатки</h3>
             <div className="table-scroll"><table><thead><tr><th>Валюта</th><th>Режим</th><th>Остаток</th><th>Заблокировано</th></tr></thead>
               <tbody>{data.cash.map((r, i) => <tr key={i}><td>{r.currency}</td><td>{r.exchange} / {r.settlement}</td>
-                <td>{amount(r.amount)}</td><td>{amount(r.locked)}</td></tr>)}</tbody></table></div>
+                <td>{money(r.amount, r.currency)}</td><td>{money(r.locked, r.currency)}</td></tr>)}</tbody></table></div>
             </details>
             <details><summary>Финансовый результат и себестоимость</summary>
               <PortfolioPerformance data={data.performance} total={data.total} cash={data.cash_total}/>
@@ -257,9 +257,9 @@ function PortfolioPanel({ onHide, brand, diagnostics, healthy }: Shell & { onHid
               {kind === 'trades' ? <><th>Количество</th><th>Цена</th><th>Объём с НКД</th><th>В том числе НКД</th></> : <><th>Сумма</th><th>Статус</th></>}</tr></thead>
               <tbody>{history?.items.map((r, i) => <tr key={i}><td>{date(r.date)}</td><td>{r.kind ? operationNames[r.kind] ?? r.kind : r.side === '1' ? 'Покупка' : r.side === '2' ? 'Продажа' : r.side}</td>
                 <td>{r.ticker ?? '—'}{r.board && <small>{r.board}</small>}</td>{kind === 'trades' ?
-                  <><td>{amount(r.quantity)}</td><td>{amount(r.price, r.price_currency)}</td><td>{amount(r.volume, r.settlement_currency)}</td>
-                    <td>{amount(r.accrued, r.settlement_currency)}</td></> :
-                  <><td>{operationAmount(r)}</td><td>{statusLabel(r.status)}</td></>}</tr>)}</tbody></table></div>}
+                  <><td>{amount(r.quantity)}</td><td>{amount(r.price, r.price_currency)}</td><td>{money(r.volume, r.settlement_currency)}</td>
+                    <td>{money(r.accrued, r.settlement_currency)}</td></> :
+                  <><td>{operationAmount(r, money)}</td><td>{statusLabel(r.status)}</td></>}</tr>)}</tbody></table></div>}
             <div className="panel-heading"><button disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - 25))}>Назад</button>
               <span className="muted">{history?.count ?? '—'} записей</span>
               <button disabled={!history || offset + 25 >= history.count} onClick={() => setOffset(n => n + 25)}>Далее</button></div>

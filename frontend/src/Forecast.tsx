@@ -28,8 +28,9 @@ function Trajectory({ months, initial }: { months: Month[]; initial: string }) {
   if (!(high > low)) return null;
   const points = (values: number[]) => values.map((value,i) =>
     (i * 400 / months.length) + ',' + (104 - 100 * (value - low) / (high - low))).join(' ');
-  return <figure className="trajectory">
+  return <figure className="panel trajectory">
     <figcaption>Капитал по месяцам · модель</figcaption>
+    <small className="split"><span>Старт · {rub(initial)}</span><span>Сценарий · {rub(months.at(-1)!.scenario)}</span></small>
     <svg viewBox="0 0 400 108" role="img" aria-label="Сценарий и удержание текущих бумаг">
       {[4,29,54,79,104].map(y => <path key={y} d={'M0 ' + y + 'H400'} stroke="var(--border)"/>)}
       <polyline points={points(scenario)} stroke="var(--accent)"/>
@@ -98,7 +99,7 @@ export function Forecast({ request, sync, investor, now, failed }: {
   },[key, failed]);
 
   return <div className="forecast-layout">
-    <section className="panel schedule">
+    <div><section className="panel schedule">
       <div className="split"><h2>Календарь выплат</h2><select aria-label="Горизонт" value={years} onChange={e => setYears(+e.target.value)}>
         {[1,2,3,4,5].map(n => <option value={n} key={n}>{n} {n === 1 ? 'год' : n === 5 ? 'лет' : 'года'}</option>)}</select></div>
       <p>По расписанию MOEX{calendar?.as_of && ' после ' + dateLabel(calendar.as_of)}. Амортизация и погашение возвращают номинал. Зачисления сверяются отдельно.</p>
@@ -111,11 +112,12 @@ export function Forecast({ request, sync, investor, now, failed }: {
             <p>По текущим позициям в этом периоде выплат нет.</p>
             <details><summary>Посмотреть все месяцы</summary><Calendar key={years} months={months}/></details>
           </div> : <Calendar key={years} months={months}/>}
-          {body && result && !result.reason && result.capital && <Trajectory months={months} initial={result.capital}/>}
           {empty && result && !result.reason && inputs.monthly === '0' && <p className="note">
             Чтобы сравнить два варианта, укажите сумму ежемесячного пополнения в сценарии.</p>}
         </>}
     </section>
+      {valid && body && result && !result.reason && result.capital && <Trajectory months={months} initial={result.capital}/>}
+    </div>
     <section className="panel scenario">
       <div className="row"><span className="tile mint"><Icon name="forecast"/></span><span className="label">Модель · до налогов</span></div>
       <h2>Сценарий капитала</h2>

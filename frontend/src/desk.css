@@ -127,7 +127,7 @@ details.panel > summary { color: inherit; font-size: 17px; }
 .calendar-grid i { margin-right: 6px; }
 .schedule summary { list-style: none; }
 .schedule summary .calendar-grid span:first-child::after { content: " +"; color: var(--accent); }
-.schedule details[open] .calendar-grid span:first-child::after { content: " −"; }
+.schedule details[open] > summary > .calendar-grid span:first-child::after { content: " −"; }
 .headers { font-size: 13px; color: var(--muted); }
 .bars { display: flex; justify-content: space-between; margin-bottom: 18px; }
 .bars > div { flex: 1; text-align: center; }
@@ -214,11 +214,12 @@ details.panel > summary { color: inherit; font-size: 17px; }
 .quiet-calendar summary { font-weight: 550; }
 .quiet-calendar .split { margin: 16px 0 6px; flex-wrap: wrap; }
 .quiet-calendar .switch { flex-wrap: wrap; }
-.trajectory { margin: 26px 0 0; padding: 22px 0 0; border-top: 1px solid var(--border); }
+.trajectory { margin: 16px 0 0; background: color-mix(in srgb,var(--mint) 30%,var(--panel)); }
+.trajectory .split:first-of-type { margin: 14px 0 0; gap: 6px; }
 .trajectory figcaption { font-size: 16px; font-weight: 600; }
 .trajectory svg { width: 100%; margin-top: 22px; }
 .trajectory polyline { stroke-width: 2.6px; fill: none; stroke-linejoin: round; }
-.trajectory .row { font-size: 13px; margin-top: 18px; }
+.trajectory .row { font-size: 13px; margin-top: 18px; flex-wrap: wrap; }
 .trajectory .row i { width: 14px; border-top: 3px dashed var(--cash); }
 .trajectory .row i + i { margin-left: 12px; border-top: 3px solid var(--accent); }
 .filters input::placeholder, .market-form input::placeholder { color: var(--muted); opacity: 1; }
