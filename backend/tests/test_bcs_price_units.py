@@ -1,12 +1,29 @@
-"""Synthetic tests only. A matching market observation never certifies order submission."""
+"""Offline examples only. A matching market observation never certifies order submission."""
 from decimal import Decimal as D
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
+from app.bonds.math import Terms, estimate
 from app.integrations.bcs.price_units import check
 from app.integrations.moex.client import MoexClient, MarketError
+
+
+@pytest.mark.parametrize("face,tick,percent,accrued,clean,gross", [
+    pytest.param("1000", "0.001", "49.430", "4.28", "494.30", "498.58", id="TQOB-SU26238RMFS4"),
+    pytest.param("1000", "0.01", "95.98", "0.38", "959.80", "960.18", id="TQCB-RU000A10C8C0"),
+    pytest.param("700", "0.01", "105.75", "0.92", "740.25", "741.17", id="TQCB-RU000A10ASC6"),
+])
+def test_bcs_card_amount_before_fees(face, tick, percent, accrued, clean, gross):
+    # Historical card values, 2026-12-24. No order preview or broker request.
+    terms = Terms(face=D(face), accrued=D(accrued), lot_size=1, tick=D(tick))
+    result = estimate(terms, lots=1, price_pct=D(percent), fee_pct=None, budget=None)
+    row = result["selected"]
+    assert row["clean"] == D(clean) and row["accrued"] == D(accrued)
+    assert row["gross"] == D(gross)
+    assert row["fee"] is None and row["total"] is None
+    assert result["execution_ready"] is False
 
 
 def sample(board="TQCB"):
