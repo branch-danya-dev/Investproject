@@ -68,9 +68,14 @@ function Update-BcsTokenStatus {
 function Invoke-BcsDialogAction {
     param([string]$Action)
     $show.Checked = $false
-    if ($Action -in @('Check','Save','Replace') -and $box.Text -cnotmatch '\A[A-Za-z0-9._~+/:=-]{1,16384}\z') {
-        $result.Text = $messages['invalid_input']
-        return
+    if ($Action -in @('Check','Save','Replace')) {
+        if (-not $box.TextLength) { $result.Text = $messages['empty_input']; return }
+        if ($box.TextLength -gt 16384) { $result.Text = $messages['long_input']; return }
+        if ($box.Text -cmatch '\s') { $result.Text = $messages['input_spaces']; return }
+        if ($box.Text -cnotmatch '\A[A-Za-z0-9._~+/:=-]+\z') {
+            $result.Text = $messages['invalid_input']
+            return
+        }
     }
     if ($Action -in @('Replace','Remove')) {
         $question = if ($Action -eq 'Replace') {

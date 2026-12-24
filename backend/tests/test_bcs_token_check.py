@@ -1,4 +1,5 @@
 """Token validation has an isolated transport, no real token and no network in these tests."""
+from codecs import BOM_UTF8
 from datetime import timedelta
 from io import BytesIO
 from types import SimpleNamespace
@@ -38,7 +39,8 @@ def database(monkeypatch):
     engine.dispose()
 
 
-def test_only_auth_portfolio_limits_no_writes_or_secret_output(database, capsys):
+@pytest.mark.parametrize("pipe", [FAKE, FAKE + b"\r\n", BOM_UTF8 + FAKE, BOM_UTF8 + FAKE + b"\r\n"])
+def test_only_auth_portfolio_limits_no_writes_or_secret_output(database, capsys, pipe):
     requests, sql = [], []
     event.listen(database, "before_cursor_execute", lambda c, cu, query, *_: sql.append(query))
 
@@ -55,7 +57,7 @@ def test_only_auth_portfolio_limits_no_writes_or_secret_output(database, capsys)
 
     assert check(database, CONFIG, transport=httpx.MockTransport(handle)) == "ready_without_token"
     assert not requests
-    result = check(database, CONFIG, BytesIO(FAKE+b"\r\n"), transport=httpx.MockTransport(handle))
+    result = check(database, CONFIG, BytesIO(pipe), transport=httpx.MockTransport(handle))
     assert result == "match_read_only_check"
     assert requests == [("POST", AUTH), ("GET", PORTFOLIO), ("GET", LIMITS)]
     assert sql and all(statement.startswith("SELECT ") for statement in sql)
@@ -77,7 +79,11 @@ def test_transport_rejects_all_other_requests(method, url):
         assert not hasattr(probe, "buy") and not hasattr(probe, "cancel")
 
 
-@pytest.mark.parametrize("value", [b"", b" ", FAKE+b"\nx", b"a"*16385, b"\xff", FAKE+b"  "])
+@pytest.mark.parametrize("value", [
+    b"", b" ", FAKE+b"\nx", b"a"*16385, b"\xff", FAKE+b"  ", BOM_UTF8,
+    BOM_UTF8*2 + FAKE, FAKE + BOM_UTF8, FAKE + BOM_UTF8 + FAKE,
+    BOM_UTF8 + b"a"*16385, BOM_UTF8 + b"a"*16384 + b"\r\nx", FAKE + b"\r", FAKE + b"\n\n",
+])
 def test_invalid_input_never_leaves_process(database, value):
     assert check(database, CONFIG, BytesIO(value), transport=httpx.MockTransport(
         lambda req: pytest.fail("No network allowed"))) == "invalid_input"

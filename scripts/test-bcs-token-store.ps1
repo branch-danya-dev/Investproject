@@ -54,6 +54,74 @@ function Assert-SyntheticMount($Store, [ValidateSet('fixture1','fixture2')][stri
     Write-Output 'PASS isolated Docker fixture mount and Compose service isolation'
 }
 
+function Assert-SyntheticPipe {
+    . (Join-Path $PSScriptRoot 'bcs-token-transport.ps1')
+    $child = [Diagnostics.Process]::new()
+    $child.StartInfo.FileName = Join-Path $PSHOME 'powershell.exe'
+    $child.StartInfo.Arguments = '-NoLogo -NoProfile -NonInteractive -Command "[Console]::OpenStandardInput().CopyTo([Console]::OpenStandardOutput())"'
+    $child.StartInfo.UseShellExecute = $false
+    $child.StartInfo.CreateNoWindow = $true
+    $child.StartInfo.RedirectStandardInput = $true
+    $child.StartInfo.RedirectStandardOutput = $true
+    $initial = [Console]::InputEncoding
+    $received = [IO.MemoryStream]::new()
+    try {
+        # Reproduce Windows PowerShell with a UTF-8 console that emits a preamble.
+        [Console]::InputEncoding = [Text.Encoding]::UTF8
+        $before = [Console]::InputEncoding
+        Start-BcsProbeProcess $child
+        Assert-StorageResult ($before.Equals([Console]::InputEncoding)) 'Console encoding changed'
+        $fixture = [Text.Encoding]::ASCII.GetBytes('fixture-ok')
+        $child.StandardInput.BaseStream.Write($fixture, 0, $fixture.Length)
+        $child.StandardInput.Close()
+        Assert-StorageResult ($child.WaitForExit(15000) -and $child.ExitCode -eq 0) 'Pipe fixture failed'
+        # Use the raw stream. A StreamReader would hide a BOM from this assertion.
+        $child.StandardOutput.BaseStream.CopyTo($received)
+        Assert-StorageResult ([Text.Encoding]::ASCII.GetString($received.ToArray()) -ceq 'fixture-ok') 'Unexpected bytes in pipe'
+    } finally {
+        [Console]::InputEncoding = $initial
+        $received.Dispose()
+        $child.Dispose()
+    }
+    Write-Output 'PASS Windows redirected input is byte-exact under UTF-8'
+}
+
+function Assert-SyntheticTransport([string]$root) {
+    . (Join-Path $PSScriptRoot 'bcs-token-transport.ps1')
+    $docker = (Get-Command docker.exe -CommandType Application | Select-Object -First 1).Source
+    $localPipe = & $docker context inspect --format '{{.Endpoints.docker.Host}}'
+    if ($LASTEXITCODE -ne 0 -or $localPipe -notin @('npipe:////./pipe/dockerDesktopLinuxEngine', 'npipe:////./pipe/docker_engine')) {
+        throw 'Local Docker Desktop required'
+    }
+    $path = Join-Path $root 'compose.yaml'
+    $fixture = @'
+name: bcs-input-test
+services:
+  bcs-token-check:
+    image: investment-app-backend:latest
+    pull_policy: never
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    entrypoint:
+      - python
+      - -c
+      - |
+        import sys
+        ok = sys.argv[1:] == ['--stdin'] and sys.stdin.buffer.read() == b'fixture-ok'
+        print('match_read_only_check' if ok else 'invalid_input')
+        sys.exit(0 if ok else 1)
+'@
+    try {
+        [IO.File]::WriteAllText($path, $fixture)
+        $outcome = Invoke-IsolatedBcsCheck -Data ([Text.Encoding]::ASCII.GetBytes('fixture-ok'))
+        Assert-StorageResult ($outcome -ceq 'match_read_only_check') 'Incorrect input at container'
+        $outcome = Invoke-IsolatedBcsCheck -Data ([Text.Encoding]::ASCII.GetBytes('other'))
+        Assert-StorageResult ($outcome -ceq 'transfer_error') 'Incorrect input error classification'
+    } finally { [IO.File]::Delete($path) }
+    Write-Output 'PASS isolated Docker input and error reporting'
+}
+
 function Assert-SyntheticDialog([bool]$Manage, [string]$ExpectedAction) {
     $ready = 'ready_without_token'
     $messages = @{ready_without_token='Fixture'; storage_error='Blocked'; path_conflict='Conflict'}
@@ -66,6 +134,21 @@ function Assert-SyntheticDialog([bool]$Manage, [string]$ExpectedAction) {
         if ($Manage) {
             $saved = $ExpectedAction -eq 'Replace'
             Assert-StorageResult ($recheck.Enabled -eq $saved -and $remove.Enabled -eq $saved) 'Incorrect actions'
+        }
+        if (-not $Manage) {
+            function Invoke-IsolatedBcsCheck([byte[]]$Data) {
+                if ([Text.Encoding]::ASCII.GetString($Data) -ceq 'fixture-ok') { return 'match_read_only_check' }
+                throw 'Unexpected call'
+            }
+            $messages += @{empty_input='missing'; input_spaces='spacing'; invalid_input='character';
+                long_input='length'; match_read_only_check='accepted'; check_failed='error'}
+            foreach ($case in @(@('', 'missing'), @('x y','spacing'), @('x@','character'),
+                                @(('x'*16385),'length'), @('fixture-ok','accepted'))) {
+                $box.Text = $case[0]
+                Invoke-BcsDialogAction 'Check'
+                Assert-StorageResult ($result.Text -ceq $case[1]) 'Wrong message for synthetic input'
+            }
+            Assert-StorageResult (-not $box.Text) 'Input should be cleared'
         }
         foreach ($control in $form.Controls) {
             Assert-StorageResult ($form.ClientRectangle.Contains($control.Bounds)) 'Control outside window'
@@ -90,6 +173,8 @@ $oldPath = $env:BCS_TRADE_TOKEN_FILE
 try {
     $env:BCS_TRADE_TOKEN_FILE = $null
     [IO.File]::WriteAllText($store.EnvFile, $initial)
+    Assert-SyntheticPipe
+    if ($IncludeLocalDocker) { Assert-SyntheticTransport $project }
     Assert-SyntheticDialog $false 'Check'
     Assert-SyntheticDialog $true 'Save'
     Invoke-SyntheticAction 'Save' 'invalid token' 'invalid_input'

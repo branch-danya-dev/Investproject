@@ -1,4 +1,5 @@
 """One-off credential check. No order client, worker, web listener or persistent secret."""
+from codecs import BOM_UTF8
 import hmac
 import os
 import re
@@ -71,12 +72,14 @@ def check(engine, settings, stream=None, *, transport=None):
         return "not_ready"
     if stream is None:
         return "ready_without_token"
-    # The GUI writes one bounded ASCII token and closes its anonymous pipe.
-    raw = stream.read(MAX_LENGTH + 3)
-    if not re.fullmatch(rb"[A-Za-z0-9._~+/:=-]{1,16384}(?:\r?\n)?", raw):
+    # Older Windows launchers may prefix their pipe with one UTF-8 preamble.
+    # Allow CRLF and read one extra byte to detect truncation at the limit.
+    raw = stream.read(len(BOM_UTF8) + MAX_LENGTH + 3).removeprefix(BOM_UTF8)
+    token = raw[:-2] if raw.endswith(b"\r\n") else raw.removesuffix(b"\n")
+    if len(token) > MAX_LENGTH or not re.fullmatch(rb"[A-Za-z0-9._~+/:=-]+", token):
         return "invalid_input"
     try:
-        with Probe(raw.strip().decode("ascii"), transport=transport) as broker:
+        with Probe(token.decode("ascii"), transport=transport) as broker:
             broker.verify_authorization()
             actual = account_tag(broker.portfolio())
             if not actual or not hmac.compare_digest(actual, before[0]):

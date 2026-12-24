@@ -20,56 +20,18 @@ function Test-BcsWorkerAbsent {
     return ($LASTEXITCODE -eq 0 -and -not $workers)
 }
 
-function Invoke-IsolatedBcsCheck {
-    param([byte[]]$Data, [switch]$CanRemove)
-    $probe = if ($CanRemove) { 'bcs-token-check --can-remove' }
-        elseif ($null -eq $Data) { '--build bcs-token-check --check-only' }
-        else { 'bcs-token-check --stdin' }
-    $start = New-Object System.Diagnostics.ProcessStartInfo
-    $start.FileName = $docker
-    $start.WorkingDirectory = $root
-    $start.UseShellExecute = $false
-    $start.CreateNoWindow = $true
-    $start.RedirectStandardInput = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $start.Arguments = "--host $localPipe compose -f compose.yaml run --rm --no-deps -T $probe"
-    foreach ($key in @('DOCKER_HOST','DOCKER_CONTEXT','COMPOSE_FILE','COMPOSE_PROFILES','COMPOSE_PROJECT_NAME')) {
-        $start.EnvironmentVariables.Remove($key)
-    }
-    $process = New-Object System.Diagnostics.Process
-    $process.StartInfo = $start
-    try {
-        [void]$process.Start()
-        $output = $process.StandardOutput.ReadToEndAsync()
-        $errors = $process.StandardError.ReadToEndAsync()
-        if ($null -ne $Data) {
-            $process.StandardInput.BaseStream.Write($Data, 0, $Data.Length)
-        }
-        $process.StandardInput.Close()
-        if (-not $process.WaitForExit(180000)) {
-            $process.Kill()
-            return 'check_failed'
-        }
-        $code = ($output.Result.Trim() -split "\r?\n")[-1]
-        $expected = if ($CanRemove) { 'removal_allowed' }
-            elseif ($null -eq $Data) { 'ready_without_token' } else { 'match_read_only_check' }
-        if ($process.ExitCode -eq 0 -and $code -ceq $expected) { return $expected }
-        if ($code -in @('invalid_input','not_ready','account_mismatch','access_denied','broker_unavailable')) { return $code }
-        return 'check_failed'
-    } catch {
-        return 'check_failed'
-    } finally {
-        $process.Dispose()
-    }
-}
+. (Join-Path $PSScriptRoot 'bcs-token-transport.ps1')
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 $messages = @{
     'ready_without_token' = 'Локальная проверка готова. Токен не использовался.'
     'match_read_only_check' = 'БКС принял токен. Счёт совпадает, лимиты доступны. Отправка не проверялась и не включена.'
-    'invalid_input' = 'Введите один refresh-токен без пробелов и переносов строк.'
+    'empty_input' = 'Вставьте refresh-токен из личного кабинета БКС.'
+    'input_spaces' = 'В тексте есть пробел или перенос строки. Скопируйте токен целиком одной строкой.'
+    'long_input' = 'Слишком длинная строка. Проверьте, что скопирован только один токен.'
+    'invalid_input' = 'Недопустимый символ. Скопируйте refresh-токен без кавычек, подписей и префикса Bearer.'
+    'transfer_error' = 'При передаче в контейнер изменился формат данных. Закройте окно и откройте его заново. Токен не сохранён.'
     'same_token' = 'Это токен чтения. Используйте отдельный токен для торговли и чтения на том же счёте.'
     'not_ready' = 'Нет свежей привязки счёта или торговый процесс активен. Проверьте обычный запуск и обновите портфель.'
     'account_mismatch' = 'Не удалось подтвердить совпадение счетов. Подключение прекращено.'
