@@ -27,11 +27,11 @@ def breakdown(rows):
     return dict(**parts, total=total(parts.values()))
 
 
-def payments_by_month(today, events, missing, *, full_year=False):
+def payments_by_month(today, events, missing, *, full_year=False, years=1):
     """Twelve-month windows starting in Moscow's current month, including empty months."""
     by_month = defaultdict(list)
     first = today.year * 12 + today.month - 1
-    last = first + 12 if full_year else first
+    last = first + 12 * max(years - 1, int(full_year))
     for event in sorted(events, key=lambda e: (e["date"], e["secid"], e["kind"])):
         stamp = day(event["date"])
         if stamp <= today:

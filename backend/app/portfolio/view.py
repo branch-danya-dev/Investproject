@@ -1,4 +1,5 @@
 """Private portfolio projections. Amounts remain in their original currency."""
+from contextlib import nullcontext
 from decimal import Decimal
 from datetime import datetime, timedelta
 
@@ -36,13 +37,17 @@ def position_view(s, row, settings):
     data = fields(row, "ticker board exchange settlement instrument_type quantity locked_buy locked_sell "
                        "locked_buy_value locked_sell_value")
     data.update(name=None, isin=None, currency=None, is_bond=row.instrument_type.upper() in ("BOND", "BONDS", "EURO_BONDS"),
-                clean_value=None, accrued=None,
+                clean_value=None, accrued=None, nominal=None, yield_pct=None, issuer=None, issuer_id=None,
                 acquisition_price=None, cost_source=None, profit=None, share=None, quote_fresh=False, quote_time=None)
     instrument = s.get(Instrument, (row.ticker, row.board))
     snap = s.get(Snapshot, (row.ticker, row.board)) if instrument else None
     if not instrument:
         return data
     data.update(name=instrument.name, isin=instrument.isin, is_bond=True)
+    if row.board == "TQOB":
+        data.update(issuer="ОФЗ", issuer_id="OFZ")
+    elif instrument.issuer_inn:
+        data.update(issuer=instrument.issuer_name or instrument.issuer_inn, issuer_id=instrument.issuer_inn)
     if not snap:
         return data
     quote = s.get(SyncState, state_key("quote", row.ticker, row.board))
@@ -60,6 +65,9 @@ def position_view(s, row, settings):
     if not face or face != settle or not spec or spec.result != "success" or not fresh(spec, settings.spec_ttl_seconds):
         return data
     data["currency"] = face
+    data["nominal"] = snap.nominal
+    if data["quote_fresh"]:
+        data["yield_pct"] = snap.exchange_yield_pct
     if row.quantity is not None and snap.accrued_interest is not None:
         data["accrued"] = row.quantity * snap.accrued_interest
     if (row.quantity is not None and snap.nominal_on_settlement is not None and
@@ -78,8 +86,27 @@ def position_view(s, row, settings):
     return data
 
 
-def portfolio_view(engine, settings):
-    with Session(engine) as s:
+def market_signal(s, settings, at):
+    """Report one observed issue, never extrapolate a trading calendar from the wall clock."""
+    rows = s.execute(select(Snapshot, SyncState).join(
+        SyncState, SyncState.key == "quote:" + Snapshot.secid + ":" + Snapshot.board
+    ).where(SyncState.result == "success", Snapshot.trading_status.in_(("T", "N")),
+            SyncState.last_success >= at - timedelta(seconds=min(300, settings.quote_ttl_seconds)),
+            SyncState.last_success <= at).order_by(SyncState.last_success.desc()).limit(30))
+    for snap, state in rows:
+        try:
+            stamp = aware(datetime.fromisoformat(snap.source_time))
+        except (ValueError, TypeError):
+            continue
+        if timedelta(0) <= at - stamp < timedelta(minutes=5):
+            return dict(ticker=snap.secid, board=snap.board, active=snap.trading_status == "T",
+                        until=min(stamp + timedelta(minutes=5),
+                                  aware(state.last_success) + timedelta(seconds=settings.quote_ttl_seconds)))
+    return None
+
+
+def portfolio_view(engine, settings, *, session=None):
+    with (nullcontext(session) if session is not None else Session(engine)) as s:
         # A worker must mark the control row running before writing any datasets.
         control = s.get(Control, 1, with_for_update={"read": True})
         positions = [position_view(s, row, settings)
@@ -140,7 +167,20 @@ def portfolio_view(engine, settings):
         payments, coupons = account_payments(s, settings, positions, datasets, control, at)
         events = portfolio_calendar(s, settings, positions, datasets, control, at)
         bcs_calendar = calendar_view(s, at, events)
+        lag = timedelta(seconds=max(60, settings.portfolio_sync_seconds) + 60)
+        stamps = [aware(datasets.get(k, {}).get("last_success")) for k in ("cash", "positions", "other_assets")]
+        current_until = None
+        if (control and control.state == "idle" and all(t and t <= at for t in stamps)
+                and all(datasets[k]["result"] == "success" and datasets[k]["complete"]
+                        for k in ("cash", "positions", "other_assets"))):
+            current_until = min(stamps) + lag
+        free = locked = None
+        if (cash_total is not None and len(balances) == 1 and balances[0]["locked"] is not None
+                and 0 <= balances[0]["locked"] <= cash_total):
+            locked = balances[0]["locked"]
+            free = cash_total - locked
         return dict(positions=positions, cash=balances, datasets=datasets, fee_profile=profile_view(s, settings),
+                    free=free, locked=locked, current_until=current_until, market=market_signal(s, settings, at),
                     sync_state=control.state if control else "unknown",
                     last_sync=control.finished_at if control else None,
                     total=total, cash_total=cash_total, bonds_total=bonds_total, currency=total_currency,

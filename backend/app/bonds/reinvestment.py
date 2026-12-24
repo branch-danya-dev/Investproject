@@ -56,7 +56,8 @@ def allocate(session, settings, matches, pricing, rule, budget, purchase_limit, 
                            book_at=match["book_at"], ask_pct=best.percent, lots=quantity["lots"],
                            units=quantity["units"], accrued=quantity["accrued"], fee=quantity["fee"],
                            total=amount, annual_pct=result["annual_pct"], maturity=match["maturity"],
-                           settlement=inputs.settlement.isoformat(), impacts=impacts))
+                           settlement=inputs.settlement.isoformat(), impacts=impacts,
+                           offered_lots=best.lots, corporate=detail))
     return dict(items=orders, skipped=skipped, remaining=available, total=budget - available), receipts
 
 

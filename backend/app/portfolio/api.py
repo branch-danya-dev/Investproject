@@ -10,6 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.portfolio import auth
 from app.portfolio.fees import confirm_plan
+from app.portfolio.forecast import Scenario, forecast
 from app.portfolio.sync import queue_sync
 from app.portfolio.view import portfolio_view, history_view
 
@@ -69,6 +70,11 @@ def portfolio_router(engine, settings):
     def portfolio(request: Request):
         auth.require_auth(engine, request, access)
         return response(portfolio_view(engine, settings))
+
+    @router.post("/forecast")
+    def projection(request: Request, choice: Scenario):
+        auth.require_auth(engine, request, access, write=True)
+        return response(forecast(engine, settings, choice))
 
     @router.get("/history")
     def history(request: Request, kind: str = "operations", offset: int = 0, limit: int = 50):
