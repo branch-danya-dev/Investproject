@@ -471,3 +471,77 @@ def test_history_api_preserves_execution_precision_and_hides_internal_keys(db, s
             assert item["price"] == "12.345" and item["quantity"] == "3"
             assert not {"clientCode", "key", "orderNum", "tradeNum"}.intersection(item)
         assert client.get("/api/portfolio/history").json()["items"][0]["confirmed_flow"] == "12.34"
+
+def test_forecast_runs_without_a_plan_and_separates_principal(db, settings):
+    from datetime import date, timedelta
+    from app.market.models import ScheduleEvent
+    from app.market.sync import now
+    from app.bonds.payments import MOSCOW
+    from app.portfolio.forecast import forecast, Scenario
+
+    PortfolioSync(db, settings, lambda: nullcontext(Broker())).run()
+    today = now().astimezone(MOSCOW).date()
+    first = date(today.year + (today.month == 12), today.month % 12 + 1, 5)
+    last = first + timedelta(days=35)
+    key = dict(secid="SU26238RMFS4", board="TQOB")
+    with Session(db) as s, s.begin():
+        s.add(Issue(isin=key["secid"], name="Bond"))
+        s.add(Instrument(**key, isin=key["secid"], name="Bond", seen_at=now()))
+        s.add(Snapshot(**key, nominal_on_settlement=1000, nominal=1000, trading_status="N",
+                       maturity_date=last.isoformat(), face_currency="RUB", settlement_currency="RUB",
+                       accrued_interest=2, last_price_pct=100, exchange_yield_pct=8,
+                       source="MOEX", source_time=now().isoformat()))
+        for kind in ("spec", "quote", "schedule"):
+            s.add(SyncState(key=f"{kind}:SU26238RMFS4:TQOB", source="MOEX", result="success",
+                            last_success=now(), incomplete=False))
+        for i, (stamp, kind, value) in enumerate([(first, "coupon", 10), (first, "amortization", 200),
+                                                 (last, "coupon", 8), (last, "redemption", 800)]):
+            s.add(ScheduleEvent(**key, event_key=str(i), kind=kind, event_date=stamp.isoformat(),
+                                raw={}, amount=value, currency="RUB"))
+    view = portfolio_view(db, settings)
+    assert view["free"] == Decimal("90.25") and view["locked"] == 10
+    assert view["market"]["active"] is False
+    assert view["positions"][0]["yield_pct"] == 8
+    scenario = Scenario(monthly="0", reinvest="0", years=5, annual="0")
+    result = forecast(db, settings, scenario)
+    assert result["reason"] is None
+    months = result["months"]
+    assert len(months) == 60 and months[1]["month"] == first.isoformat()[:7]
+    assert months[1]["before"] == dict(coupon=30, amortization=600, redemption=0, total=630)
+    assert months[2]["before"]["redemption"] == 2400
+    assert months[-1]["base"] == months[-1]["scenario"] == Decimal("3154.25")
+    assert forecast(db, settings, scenario.model_copy(update={"reinvest": "50"}))["reason"] == "fee"
+    with Session(db) as s, s.begin():
+        s.get(ScheduleEvent, ("SU26238RMFS4", "TQOB", "0")).amount = None
+    result = forecast(db, settings, scenario)
+    assert result["reason"] == "schedule" and result["months"][1]["before"]["coupon"] is None
+    assert result["months"][1]["before"]["amortization"] == 600
+    assert "scenario" not in result["months"][1]
+    with Session(db) as s, s.begin():
+        s.get(Dataset, "positions").last_success = now() - timedelta(days=1)
+    assert not forecast(db, settings, scenario)["months"]
+
+
+def test_forecast_cash_contributions_fee_reinvestment_and_auth(db, settings):
+    from app.market.sync import now
+    with Session(db) as s, s.begin():
+        for key in ("positions", "cash", "other_assets"):
+            s.add(Dataset(key=key, result="success", last_success=now(), complete=True))
+        s.add(Cash(key="R", currency="RUB", amount=100, locked=0, exchange="MOEX", settlement="T1"))
+    path = "/api/portfolio/forecast"
+    body = dict(monthly="202", annual="12", years=1, reinvest="50", fee="1")
+    origin = "http://127.0.0.1:8080"
+    with TestClient(create_app(settings, db), base_url=origin, headers={"origin": origin}) as c:
+        assert c.post(path, json=body).status_code == 401
+    with TestClient(create_app(settings.model_copy(update={"portfolio_access": "local"}), db),
+                    base_url=origin, headers={"origin": origin, "X-Portfolio-Request": "1"}) as c:
+        assert c.post(path, json=body, headers={"origin": "http://evil.example"}).status_code == 403
+        for changes in ({"years": 6}, {"monthly": "-100"}, {"annual": "NaN"}, {"reinvest": "100.01"},
+                        {"fee": 0.1}, {"send": True}):
+            assert c.post(path, json=body | changes).status_code == 422
+        months = c.post(path, json=body).json()["months"]
+        assert len(months) == 12 and months[0]["invested"] == "100.00"
+        assert months[0]["scenario"] == "301.00" and months[1]["interest"] == "1.00"
+        assert months[1]["scenario"] == "503.00" and months[1]["fees"] == "2.00"
+        assert months[-1]["deposits"] == "2424" and months[-1]["base"] == "100.00"
+        assert c.get("/api/portfolio").json()["total"] == "100"

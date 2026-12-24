@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { CreditInfo, type Credit } from './BondSelection';
+import { priced } from './desk';
 import { fixedAmount } from './portfolioFormat';
 import { formatted, rateLabel } from './bondScenario';
 import { reasonLabel, remainingSeconds } from './selection';
@@ -15,6 +17,7 @@ type Summary = {
   credits: Record<keyof typeof sources, { count: number; received: string; allocated: string }>;
 };
 type Pick = {
+  offered_lots: number; corporate?: Credit | null;
   review_id?: string;
   name: string; secid: string; isin: string; board: string; lots: number; units: number; ask_pct: string;
   total: string; fee: string; accrued: string; annual_pct: string; book_at: string; settlement: string;
@@ -30,7 +33,11 @@ type Plan = { reason: string; comparison?: Projection } | { pending: string; cou
 type State = { account_revision: string; revision: string | null; library_revision: string | null;
   rules: string[]; settings: Strategy | null; enabled: boolean; summary?: Summary; plan?: Plan; reason?: string };
 type Action = 'preview' | 'save' | 'pause' | 'plan';
-type Props = { request: SelectionRequest; account: string | null; sync: string; onFailure: (e: unknown) => void };
+export type Advice = { title: string; detail: string; available?: string; reserve?: string; rule?: string | null;
+  suggestions: boolean; enabled: boolean; loading: boolean };
+type Props = { eligible: boolean; hold: boolean;
+  children: (advice: Advice, panel: React.ReactNode, journals: React.ReactNode) => React.ReactNode;
+  request: SelectionRequest; account: string | null; sync: string; onFailure: (e: unknown) => void };
 
 const date = (v: string) => new Date(v).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' });
 const message = (reason: string) => planningMessage(reason) || reasonLabel(reason);
@@ -74,7 +81,7 @@ function Proposal({ plan, time, move, busy }: { plan: Plan; time: number; move: 
     {plan.comparison && <PortfolioProjection value={plan.comparison}/>}
     {['page_changed', 'expired'].includes(plan.reason) && <button disabled={busy} onClick={() => move(0)}>Начать с первой группы</button>}</>;
   const seconds = plan.expires_at ? remainingSeconds(plan.expires_at, time) : 0;
-  const expired = !!plan.expires_at && seconds === 0;
+  const expired = (!!plan.expires_at && seconds === 0) || plan.items.some(r => !priced(r, plan.expires_at, time));
   const end = plan.offset + plan.count;
   return <article>
     <div className="panel-heading">
@@ -102,16 +109,18 @@ function Proposal({ plan, time, move, busy }: { plan: Plan; time: number; move: 
       <p>{r.lots} лот. · {r.units} шт. · цена {formatted(r.ask_pct)}% номинала · {rateLabel(r.annual_pct)} годовых до налогов</p>
       <p>{r.isin} · {r.board} · расчёты {r.settlement.split('-').reverse().join('.')} · стакан БКС на {date(r.book_at)} МСК</p>
       <p>В сумме учтены НКД {fixedAmount(r.accrued)} и комиссия {fixedAmount(r.fee)}.</p>
+      <p>По лучшей цене доступно {r.offered_lots} лот. {r.board === 'TQOB' && 'ОФЗ · фильтр корпоративных рейтингов не применяется.'}</p>
+      {r.corporate && <CreditInfo data={r.corporate}/>}
       {r.impacts.map((g, i) => <p key={i}>{g.name} · до плана {fixedAmount(g.before)} · с этой строкой {fixedAmount(g.after)} из {fixedAmount(g.cap)}</p>)}
     </article>)}
     {plan.skipped.length > 0 && <details><summary>Почему исключены другие выпуски</summary>
       {plan.skipped.map((r, i) => <p key={i}>{r.name} · {message(r.reason)}</p>)}</details>}
     </>}
-    <PortfolioProjection value={plan.comparison}/>
+    {!expired && <PortfolioProjection value={plan.comparison}/>}
   </article>;
 }
 
-export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
+export function ReinvestmentPlan({ request, sync, account, onFailure, eligible, hold, children }: Props) {
   const [state, setState] = useState<State | null>(null);
   const [draft, setDraft] = useState<Strategy>(blankStrategy);
   const [editing, setEditing] = useState(false);
@@ -254,28 +263,48 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
     return () => window.clearInterval(id);
   }, [expiry]);
 
-  return <section className="selection reinvestment" aria-labelledby="plan-title">
+  const plan = state?.account_revision === account ? state.plan : undefined;
+  const ready = eligible && !hold && !status && plan && 'items' in plan &&
+    plan.items.every(r => priced(r, plan.expires_at, time)) ? plan : null;
+  const pick = !editing && state?.enabled && !busy && ready?.items[0];
+  const waiting = !state && !!account && !status;
+  const detail = hold ? 'Вы решили пропустить покупку в этом сеансе. Деньги остаются на счёте.' :
+    !eligible ? 'Для подбора нужны свежие остатки, полная история и оценка портфеля.' :
+    status || (waiting || busy ? 'Проверяем условия и доступные цены.' :
+    editing ? 'Предпросмотр не меняет сохранённые правила.' :
+    !state?.enabled ? 'План пока выключен. Выберите правило подбора и задайте денежный резерв.' :
+    plan && 'reason' in plan ? message(plan.reason) :
+    !state.settings?.rule ? message('no_rule') :
+    pick ? pick.lots + ' лот. за ' + fixedAmount(pick.total) + ' · ' + rateLabel(pick.annual_pct) +
+      ' годовых до налогов. Цены ещё ' + remainingSeconds(ready!.expires_at!, time) + ' с.' :
+    'Нет подходящих выпусков с подтверждённой свежей ценой.');
+  const advice = { title: pick ? 'Рассмотреть ' + pick.name : 'Оставить деньги на счёте', detail,
+    suggestions: !!pick, enabled: !!state?.enabled, loading: waiting, rule: state?.settings?.rule,
+    available: eligible ? state?.summary?.available : undefined, reserve: state?.summary?.reserve ?? state?.settings?.reserve };
+  const journals = <>
+    {account && <OrderReviewJournal key={'review-' + account} request={request} account={account}
+      busy={busy || saving || !!confirm} onFailure={onFailure}
+      plan={state?.enabled && !editing ? ready : null}/>}
+    {account && <SimulationJournal key={account} request={request} account={account} time={time}
+      busy={busy || saving || !!confirm} onFailure={onFailure}
+      plan={ready}/>}
+  </>;
+  const panel = <section className="selection reinvestment" aria-labelledby="plan-title">
     <div className="panel-heading"><h3 id="plan-title">План реинвестирования</h3>
       <span className="eyebrow">{!state ? 'Проверка счёта' : state.enabled ? 'Расчёт включён' : 'Расчёт выключен'}</span></div>
     <p>Сам расчёт плана не выставляет заявки и не резервирует деньги. Каждая отправка в БКС требует отдельного подтверждения.</p>
     {!account && <p>Для расчёта нужен подтверждённый счёт БКС. Дождитесь синхронизации.</p>}
-    {state?.summary && <>
+    {eligible && state?.summary && <>
       {editing && <p className="selection-order">Предпросмотр без сохранения</p>}
       <Breakdown value={state.summary}/>
     </>}
-    {account && <OrderReviewJournal key={'review-' + account} request={request} account={account}
-      busy={busy || saving || !!confirm} onFailure={onFailure}
-      plan={state?.account_revision === account && state.enabled && !editing && state.plan && 'items' in state.plan ? state.plan : null}/>}
-    {account && <SimulationJournal key={account} request={request} account={account} time={time}
-      busy={busy || saving || !!confirm} onFailure={onFailure}
-      plan={state?.account_revision === account && state.plan && 'items' in state.plan ? state.plan : null}/>}
     {state && <>
-      {state.summary && <>
+      {eligible && !hold && state.summary && <>
         {state.plan && <Proposal plan={state.plan} time={time} busy={busy}
           move={(page, restart) => void send(editing ? 'preview' : 'plan', state, page, restart)}/>}
         {!state.plan && !state.settings?.rule && <p>{message('no_rule')}</p>}
       </>}
-      <details open={!state.enabled || editing || !!state.reason}>
+      <details open={editing || !!state.reason}>
         <summary>Настроить распределение</summary>
         <p>Период начинается с последней сверки БКС при включении. Укажите, какую часть текущего остатка и будущих поступлений учитывать. Выводы, покупки и комиссии расходуют бюджет.</p>
         <div className="market-form">
@@ -319,4 +348,5 @@ export function ReinvestmentPlan({ request, sync, account, onFailure }: Props) {
       previewRunning.current = false; draftOwner.current = null; reload(n => n + 1);
     }}>Загрузить сохранённые настройки</button>}
   </section>;
+  return children(advice, panel, journals);
 }

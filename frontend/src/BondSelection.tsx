@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { priced } from './desk';
 import { dateLabel } from './eventFormat';
 import { fixedAmount } from './portfolioFormat';
 import { formatted, rateLabel } from './bondScenario';
@@ -6,7 +7,7 @@ import { IssuerGroups, RuleLibrary, type SelectionRequest } from './SelectionRul
 import { agencies, blankLimits, compareInput, gradeLabel, grades, reasonLabel, remainingSeconds, spreadLabel,
   type CorporateInputs, type SelectionInputs } from './selection';
 
-type Credit = {
+export type Credit = {
   issuer: string; inn: string; agency: string; rating: string | null; published: string | null; checked_at: string;
   turnover: string; trades: number; turnover_at: string; bid?: string; ask?: string; bid_size?: number; ask_size?: number;
   groups?: { name: string; exposure: string | null; cap: string; after_lot?: string }[];
@@ -29,7 +30,7 @@ type Comparison = {
 type Response = Comparison | { error: string } | { pending: string; waiting: number; count: number };
 type Props = {
   request: SelectionRequest; account: string | null;
-  onFailure: (error: unknown) => void; investor: boolean; revision: string;
+  eligible: boolean; onFailure: (error: unknown) => void; investor: boolean; revision: string;
 };
 const clock = (iso: string) => new Date(iso).toLocaleTimeString('ru-RU', { timeZone: 'Europe/Moscow' });
 const limits: Record<string, string> = { depth: 'предел стакана', budget: 'предел бюджета', issuer: 'лимит эмитента',
@@ -37,7 +38,7 @@ const limits: Record<string, string> = { depth: 'предел стакана', b
 const phases: Record<string, string> = { turnover: 'Проверяем оборот MOEX', ratings: 'Проверяем рейтинги выпусков в базе ЦБ',
   market: 'Загружаем графики MOEX', books: 'Получаем стаканы БКС' };
 
-function CreditInfo({ data: c }: { data: Credit }) {
+export function CreditInfo({ data: c }: { data: Credit }) {
   return <>
     <p>{c.issuer} · ИНН {c.inn}</p>
     {c.rating && c.published && <p><b>{agencies[c.agency]} · {c.rating}</b> от {dateLabel(c.published)}
@@ -98,7 +99,7 @@ function ScenarioTable({ result, select, active }: { result: Comparison; select:
 
 const empty: SelectionInputs = { budget: '', maturity: '', goal: '', minimum: '', fee: '' };
 
-export function BondSelection({ request, onFailure, investor, revision, account }: Props) {
+export function BondSelection({ request, onFailure, investor, revision, account, eligible }: Props) {
   const [inputs, setInputs] = useState<SelectionInputs[]>([empty]);
   const [active, setActive] = useState(0);
   const values = inputs[active];
@@ -193,6 +194,8 @@ export function BondSelection({ request, onFailure, investor, revision, account 
   }
 
   const seconds = result?.expires_at ? remainingSeconds(result.expires_at, time) : 0;
+  const unavailable = !eligible || (comparison && comparison.scenarios.some(r =>
+    r.matches.some(m => !priced(m, comparison.expires_at, time))));
   return <section className="selection" aria-labelledby="selection-title">
     <div className="panel-heading"><h3 id="selection-title">Подбор облигаций</h3><span className="eyebrow">{corp ? 'TQCB' : 'ОФЗ-ПД'} · RUB</span></div>
     <p>Сравните по одному лоту рублёвых облигаций с фиксированным купоном. Исключаем уже открытые позиции.
@@ -260,12 +263,13 @@ export function BondSelection({ request, onFailure, investor, revision, account 
       <p className="muted">{result.available ? 'Выпуски ' + (result.offset + 1) + '–' + (result.offset + result.count) +
         ' из ' + result.available : 'В этом диапазоне нет новых выпусков для сравнения'} · {clock(result.as_of)} МСК ·
         комиссия {formatted(result.fee_pct)}% {result.fee_source === 'manual' ? 'вручную' : 'по тарифу БКС'}</p>
-      {comparison && inputs.length > 1 && (!result.expires_at || seconds > 0) && <>
+      {!unavailable && comparison && inputs.length > 1 && (!result.expires_at || seconds > 0) && <>
         <p className="selection-order">Общая выборка · {result.expires_at ? 'цены ещё ' + seconds + ' с' : 'без доступных цен'}</p>
         <ScenarioTable result={comparison} select={setActive} active={active}/>
         <p><b>Подробно · {result.name}</b></p>
       </>}
-      {result.expires_at && seconds === 0 ? <p className="payment-warning">{reasonLabel('expired')}</p> :
+      {unavailable ? <p className="payment-warning">Для сравнения нужны полные данные счёта и свежие цены. Обновите расчёт.</p> :
+        result.expires_at && seconds === 0 ? <p className="payment-warning">{reasonLabel('expired')}</p> :
         result.matches.length > 0 ? <>
         <p className="selection-order">{values.goal === 'yield' ? 'Сначала выше доходность' : 'Сначала ближе погашение'} · цены ещё {seconds} с</p>
         {result.matches.map(item => <Option key={item.secid} item={item}/>)}

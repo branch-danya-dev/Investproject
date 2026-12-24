@@ -3,7 +3,7 @@ import { BondCalculator } from './BondCalculator';
 import { BondEvents } from './BondEvents';
 import type { CalendarData } from './eventFormat';
 
-type Instrument = { secid: string; board: string; isin: string; name: string };
+export type Instrument = { secid: string; board: string; isin: string; name: string };
 type Quality = { fresh: boolean; last_success: string | null; result: string; incomplete: boolean; source_time: string | null; source_stale: boolean | null };
 type Event = { kind: string; date: string | null; amount: string | null; currency: string | null };
 type Card = Instrument & Record<string, unknown> & {
@@ -23,17 +23,17 @@ const kinds: Record<string, string> = { coupon: 'Купон', amortization: 'А�
 const show = (v: unknown) => typeof v === 'string' || typeof v === 'number' ? String(v) : '—';
 const path = (i: Instrument) => '/api/market/instruments/' + encodeURIComponent(i.secid) + '/' + encodeURIComponent(i.board);
 
-export function MarketProbe() {
-  const [query, setQuery] = useState('SU26238RMFS4');
+export function MarketProbe({ instrument }: { instrument?: Instrument }) {
+  const [query, setQuery] = useState(instrument?.secid ?? '');
   const [results, setResults] = useState<Instrument[]>([]);
-  const [selected, setSelected] = useState<Instrument | null>(null);
+  const [selected, setSelected] = useState<Instrument | null>(instrument ?? null);
   const [card, setCard] = useState<Card | null>(null);
   const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [registry, setRegistry] = useState<Registry | null>(null);
   useEffect(() => {
     const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
+    const timer = instrument ? undefined : window.setTimeout(async () => {
       try {
         const status = await fetch('/api/market/registry/status', { signal: controller.signal });
         if (status.ok && !controller.signal.aborted) setRegistry(await status.json());
@@ -80,7 +80,7 @@ export function MarketProbe() {
     } catch { setError('Не удалось запустить обновление справочника.'); }
   }
   return <section className="panel market-panel">
-    <span className="eyebrow">M3 / MOEX ISS</span><h2>Справочник облигаций</h2>
+    {!instrument && <><h2>Справочник облигаций</h2>
     <p>Публичные данные могут запаздывать. Из справочника заявки не отправляются.</p>
     <div className="panel-heading"><p className="muted">{registry
       ? Object.entries(registry).map(([board, st]) => board + ': ' + st.count +
@@ -91,17 +91,19 @@ export function MarketProbe() {
     <div className="instrument-results">{results.map(i => <button key={i.secid + ':' + i.board}
       onClick={() => { setCard(null); setSelected(i); setError(''); }}>
       {i.name} · {i.secid} · {i.board}</button>)}</div>
-    {!results.length && <p className="muted">Нет результатов. Первичная загрузка справочника может занять несколько минут.</p>}
+    {!results.length && <p className="muted">Нет результатов. Первичная загрузка справочника может занять несколько минут.</p>}</>}
+    {selected && !card && !error && <p>Загружаем условия выпуска…</p>}
     {error && <p className="market-error" role="alert">{error}</p>}
     {card && <div aria-live="polite"><div className="panel-heading"><h2>{card.name} · {card.board}</h2>
       <button onClick={refresh}>Обновить данные</button></div>
       <p className="muted">Источник {card.source} {card.sync_pending ? '· Обновление выполняется' : ''}</p>
+      <details><summary>Источники и время обновления</summary>
       {Object.entries(card.quality).map(([kind, q]) => <p key={kind} className={q.fresh ? 'muted' : 'market-error'}>
         {({spec:'Характеристики', quote:'Котировки', schedule:'Расписание'} as Record<string,string>)[kind]} ·
         {q.fresh ? ' актуально в локальном кэше' : ' данные устарели или ещё не получены'} · {q.last_success ?? 'нет данных'}
         {q.incomplete ? ' · неполные данные' : ''}{q.result === 'failed' ? ' · ошибка обновления' : ''}
         {q.source_stale ? ' · время источника устарело' : ''}
-        {q.source_time ? ' · время источника ' + q.source_time : ''}</p>)}
+        {q.source_time ? ' · время источника ' + q.source_time : ''}</p>)}</details>
       {card.corporate_events && <BondEvents data={card.corporate_events} />}
       <BondCalculator key={path(card)} url={path(card).replace('/api/market/', '/api/portfolio/')} tick={show(card.min_price_step)}
         ready={card.quality.spec.fresh && !card.sync_pending} />

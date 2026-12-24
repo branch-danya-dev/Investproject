@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, useRef } from 'react';
 import { amount, operationAmount, statusLabel } from './portfolioFormat';
 import { PortfolioPayments, type AccountPayments } from './Payments';
 import { PortfolioPerformance, type Performance } from './Performance';
@@ -8,8 +8,13 @@ import { ReinvestmentPlan } from './ReinvestmentPlan';
 import { VirtualPortfolios } from './VirtualPortfolios';
 import type { BcsCalendar, CalendarData } from './eventFormat';
 
+import { current, tabs, type Page } from './desk';
+import { Icon } from './Icons';
+import { Assets, Decision, Home, Status, money } from './Overview';
+import { Forecast } from './Forecast';
+type Shell = { brand: React.ReactNode; diagnostics: React.ReactNode; healthy: boolean };
 type Amount = string | null;
-type Position = { ticker: string; board: string; name: string | null; settlement: string; exchange: string;
+type Position = { isin: Amount; nominal: Amount; yield_pct: Amount; issuer_id: Amount; issuer: Amount; ticker: string; board: string; name: string | null; settlement: string; exchange: string;
   quantity: Amount; locked_buy: Amount; locked_sell: Amount;
   currency: string | null; clean_value: Amount; accrued: Amount; acquisition_price: Amount;
   profit: Amount; share: Amount; quote_fresh: boolean; quote_time: string | null; cost_source: 'fifo' | 'statement' | null };
@@ -17,7 +22,8 @@ type Cash = { currency: string; settlement: string; exchange: string; amount: Am
 type Dataset = { result: string; complete: boolean; error: string | null; last_success: string | null;
   coverage_start: string | null; coverage_end: string | null };
 type FeeProfile = { plan: 'investor' | null; revision: string; confirmed_at: string | null };
-type PortfolioData = { positions: Position[]; cash: Cash[]; datasets: Record<string, Dataset>; fee_profile: FeeProfile | null;
+export type PortfolioData = { free: Amount; locked: Amount; current_until: Amount;
+  market: { ticker: string; active: boolean; until: string } | null; positions: Position[]; cash: Cash[]; datasets: Record<string, Dataset>; fee_profile: FeeProfile | null;
   sync_state: string; last_sync: string | null; total: Amount; cash_total: Amount; bonds_total: Amount;
   currency: string | null; cash_currency: string | null; bonds_currency: string | null;
   coupons: Record<string, string> | null; profit: Amount; payments: AccountPayments; performance: Performance;
@@ -43,7 +49,7 @@ async function request(path: string, method = 'GET', body?: object, signal?: Abo
   return res.json();
 }
 
-export function Portfolio() {
+export function Portfolio(props: Shell) {
   const [hidden, setHidden] = useState(false);
   if (hidden) return <section className="panel portfolio-panel" aria-labelledby="portfolio-heading">
     <div className="panel-heading">
@@ -51,10 +57,20 @@ export function Portfolio() {
       <button onClick={() => setHidden(false)}>Показать портфель</button>
     </div>
   </section>;
-  return <PortfolioPanel onHide={() => setHidden(true)} />;
+  return <PortfolioPanel {...props} onHide={() => setHidden(true)} />;
 }
 
-function PortfolioPanel({ onHide }: { onHide: () => void }) {
+function PortfolioPanel({ onHide, brand, diagnostics, healthy }: Shell & { onHide: () => void }) {
+  const [page, setPage] = useState<Page>('home');
+  const [hold, setHold] = useState(false);
+  const [now, tick] = useState(Date.now);
+  const [offline, setOffline] = useState(false);
+  const latest = useRef(0);
+  const go = (target: Page) => { setPage(target); window.scrollTo(0,0); };
+  useEffect(() => {
+    const timer = window.setInterval(() => tick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [local, setLocal] = useState(false);
   const [password, setPassword] = useState('');
@@ -66,7 +82,7 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
   const [history, setHistory] = useState<History | null>(null);
   const [busy, setBusy] = useState(false);
   const clearPrivateData = useCallback(() => {
-    setSignedIn(false); setData(null); setHistory(null); setOffset(0); setKind('operations');
+    latest.current++; setPage('home'); setHold(false); setSignedIn(false); setData(null); setHistory(null); setOffset(0); setKind('operations');
     window.dispatchEvent(new Event('portfolio-fee-changed'));
   }, []);
   const failed = useCallback((e: unknown) => {
@@ -74,8 +90,13 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
     setError(e instanceof Error ? e.message : 'Запрос не выполнен');
   }, [clearPrivateData]);
   const load = useCallback(async () => {
-    try { setData(await request('')); }
-    catch (e) { failed(e); }
+    const attempt = ++latest.current;
+    try {
+      const result = await request('');
+      if (latest.current === attempt) { setData(result); setOffline(false); tick(Date.now()); }
+    } catch (e) {
+      if (latest.current === attempt) { setOffline(true); if (e instanceof SignedOut) failed(e); }
+    }
   }, [failed]);
   useEffect(() => {
     let active = true;
@@ -91,12 +112,13 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
     return () => window.clearInterval(timer);
   }, [signedIn, load]);
   useEffect(() => {
-    if (!signedIn) return;
+    if (!signedIn || page !== 'assets') return;
+    setHistory(null);
     let active = true;
     request(`/history?kind=${kind}&offset=${offset}&limit=25`).then(v => { if (active) setHistory(v); })
       .catch(e => { if (active) failed(e); });
     return () => { active = false; };
-  }, [signedIn, kind, offset, data?.last_sync, failed]);
+  }, [signedIn, page, kind, offset, data?.last_sync, failed]);
   async function login(e: React.FormEvent) {
     e.preventDefault(); setBusy(true); setError('');
     try { await request('/login', 'POST', { password }); setSignedIn(true); }
@@ -137,11 +159,8 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
     } catch (e) { failed(e); }
     finally { setBusy(false); }
   }
-  return <section className="panel portfolio-panel" aria-labelledby="portfolio-heading">
-    <div className="panel-heading"><div><span className="eyebrow">{local ? 'БЕЗ ПАРОЛЯ НА ЭТОМ ПК' : 'ЛИЧНЫЕ ДАННЫЕ'}</span>
-      <h2 id="portfolio-heading">Портфель</h2></div>
-      {signedIn && (local ? <button disabled={busy} onClick={() => void hide()}>Скрыть портфель</button> :
-        <button onClick={() => void logout()}>Выйти</button>)}</div>
+  if (!signedIn || !data) return <div className="login">
+    {brand}<section className="panel"><h1>Личный кабинет</h1>
     {error && <p className="market-error" role="alert">{error}</p>}
     {signedIn === null ? !error && <p>Проверка входа…</p> : !signedIn && local ?
       <p>Не удалось открыть портфель. Обновите страницу.</p> : !signedIn ?
@@ -156,30 +175,121 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
       <details><summary>Первый вход</summary>
         <p>Откройте терминал в папке проекта и задайте отдельный пароль длиной от 12 символов. Пароль БКС и токен здесь не нужны.</p>
         <code>docker compose exec backend python -m app.portfolio.auth_cli</code>
-      </details></> : data && <>
-      <div className="panel-heading"><p>Последняя синхронизация {date(data.last_sync)}</p>
-        <button disabled={busy || data.sync_state !== 'idle'} onClick={() => void sync()}>Обновить портфель</button></div>
-      {data.sync_state === 'disabled' && <p>Подключение БКС не настроено.</p>}
-      {data.sync_state !== 'idle' && data.sync_state !== 'disabled' && <p>Синхронизация выполняется…</p>}
-      <dl>
-        <div><dt>Общая стоимость</dt><dd>{amount(data.total, data.currency)}</dd></div>
-        <div><dt>Денежный остаток</dt><dd>{amount(data.cash_total, data.cash_currency)}</dd></div>
-        <div><dt>Стоимость облигаций с НКД</dt><dd>{amount(data.bonds_total, data.bonds_currency)}</dd></div>
-        <div><dt>Полученные купоны</dt><dd>{data.coupons ? Object.entries(data.coupons).map(([c, v]) => amount(v, c)).join(' · ') : 'Недоступно'}</dd></div>
-        <div><dt>Нереализованный результат без НКД и комиссий</dt><dd>{amount(data.profit, data.currency)}</dd></div>
-      </dl>
-      <ReinvestmentPlan request={request} onFailure={failed} account={data.fee_profile?.revision ?? null}
-        sync={[data.last_sync, data.sync_state].join('/')} />
-      {data.fee_profile && <VirtualPortfolios key={data.fee_profile.revision} request={request} account={data.fee_profile.revision} onFailure={failed}/>}
-      <BondSelection request={request} onFailure={failed} investor={data.fee_profile?.plan === 'investor'}
-        account={data.fee_profile?.revision ?? null}
-        revision={[data.last_sync, data.sync_state, data.fee_profile?.revision].join('/')} />
-      {data.performance && <PortfolioPerformance data={data.performance} total={data.total} cash={data.cash_total} />}
-      <BondEvents data={data.corporate_events} portfolio bcs={data.bcs_calendar} />
+      </details></> : <p>{offline ? 'Связь прервана.' : 'Загружаем портфель…'}</p>}
+      {(offline || error) && <button onClick={() => window.location.reload()}>Повторить вход</button>}
+    </section>
+    <details><summary>Диагностика подключения</summary>{diagnostics}</details>
+  </div>;
+  const account = data.fee_profile?.revision ?? null;
+  const syncKey = [data.last_sync, data.sync_state, account].join('/');
+  const fresh = current(data.current_until, now) && !offline;
+  const complete = ['operations','trades','positions','other_assets','cash'].every(k =>
+    data.datasets[k]?.complete && data.datasets[k].result === 'success');
+  const eligible = fresh && complete && !!account && data.total != null && data.currency === 'RUB' &&
+    data.free != null && data.positions.every(p => p.quote_fresh);
+  const warning = offline ? 'Связь прервана. Показаны последние загруженные данные.' :
+    data.sync_state === 'disabled' ? 'Подключение БКС не настроено.' :
+    data.sync_state !== 'idle' ? 'Идёт синхронизация с БКС…' :
+    !fresh ? 'Данные счёта устарели или неполны. Обновите портфель.' :
+    !complete ? 'История операций или сделок неполная.' :
+    data.total == null ? 'Для полной оценки не хватает свежих цен или сопоставимых остатков.' :
+    !healthy ? 'Проверьте подключение к сервисам.' : '';
+  return <div className="portfolio-panel">
+    <header className="mast">{brand}
+      <nav aria-label="Разделы">{(Object.keys(tabs) as (keyof typeof tabs)[]).map(k =>
+        <button key={k} aria-current={page === k ? 'page' : undefined} onClick={() => go(k)}><Icon name={k}/>{tabs[k]}</button>)}</nav>
+      <div className="row"><button title="Настройки и диагностика" aria-label="Настройки и диагностика"
+        aria-current={page === 'settings' ? 'page' : undefined} onClick={() => go('settings')}><Icon name="settings"/></button>
+        <button title={local ? 'Скрыть портфель' : 'Выйти'} aria-label={local ? 'Скрыть портфель' : 'Выйти'}
+          disabled={busy} onClick={() => void (local ? hide() : logout())}><Icon name={local ? 'hide' : 'lock'}/></button></div>
+    </header>
+    <div className="page-title">
+      <h1>{page === 'settings' ? 'Настройки и диагностика' : tabs[page]}</h1>
+      <Status data={data} now={now}/>
+      <button className="refresh" disabled={busy || data.sync_state !== 'idle'} title="Обновить портфель"
+        aria-label="Обновить портфель" onClick={() => void sync()}><Icon name="sync"/><span>Обновить</span></button>
+    </div>
+    {error && <p className="market-error" role="alert">{error}</p>}
+    {warning && <div className="notice split" role="status">{warning}
+      {page !== 'settings' && <button className="link" onClick={() => go('settings')}>Подробнее</button>}</div>}
+    <ReinvestmentPlan request={request} onFailure={failed} account={account} sync={syncKey} eligible={eligible} hold={hold}>
+      {(advice,panel,journals) => <>
+        {page === 'home' && <Home data={data} advice={advice} go={go}/>}
+        {page === 'assets' && <>
+          <Assets data={data} go={go}/>
+          <section className="panel block">
+            <div className="metrics"><div>Деньги<b>{money(data.cash_total,data.cash_currency)}</b></div>
+              <div>Полученные купоны<b>{data.coupons ? Object.entries(data.coupons).map(([c,v]) => money(v,c)).join(' · ') : 'Недоступно'}</b></div>
+              <div>Результат без НКД и комиссий<b>{money(data.profit,data.currency)}</b></div>
+            </div>
+            <details><summary>Остатки и блокировки</summary>
+      <h3>Денежные остатки</h3>
+      <div className="table-scroll"><table><thead><tr><th>Валюта</th><th>Режим</th><th>Остаток</th><th>Заблокировано</th></tr></thead>
+        <tbody>{data.cash.map((r, i) => <tr key={i}><td>{r.currency}</td><td>{r.exchange} / {r.settlement}</td>
+          <td>{amount(r.amount)}</td><td>{amount(r.locked)}</td></tr>)}</tbody></table></div>
+
+            </details>
+            <details><summary>Финансовый результат и себестоимость</summary>
+              <PortfolioPerformance data={data.performance} total={data.total} cash={data.cash_total}/>
+            </details>
+            <details><summary>Оферты, погашения и напоминания</summary>
+              <BondEvents data={data.corporate_events} portfolio bcs={data.bcs_calendar}/>
+            </details>
+            <details><summary>График и фактические выплаты БКС · {data.payments.credited.length}</summary>
+              <PortfolioPayments data={data.payments}/>
+            </details>
+          </section>
+          <section className="panel block">
+      <h2>История счёта</h2>
+      <div className="panel-heading"><div><button aria-pressed={kind === 'operations'} onClick={() => { if (kind !== 'operations') { setKind('operations'); setOffset(0); setHistory(null); } }}>Операции</button>{' '}
+        <button aria-pressed={kind === 'trades'} onClick={() => { if (kind !== 'trades') { setKind('trades'); setOffset(0); setHistory(null); } }}>Сделки</button></div>
+        <span className="muted">{kind === 'operations' ? 'Операции' : 'Сделки'}</span></div>
+      <p className="muted">{kind === 'trades' ? 'Каждое исполнение показано отдельно. В БКС несколько сделок могут входить в одну заявку.' :
+        'Суммы в обработке ещё не подтверждены. Остатки поступают из лимитов БКС.'}</p>
+      {!history ? <p>Загружаем историю…</p> : !history.count ? <p>В этом разделе пока нет записей.</p> : <div className="table-scroll"><table><thead><tr><th>Дата</th><th>Тип</th><th>Инструмент</th>
+        {kind === 'trades' ? <><th>Количество</th><th>Цена</th><th>Объём с НКД</th><th>В том числе НКД</th></> : <><th>Сумма</th><th>Статус</th></>}</tr></thead>
+        <tbody>{history?.items.map((r, i) => <tr key={i}><td>{date(r.date)}</td><td>{r.kind ? operationNames[r.kind] ?? r.kind : r.side === '1' ? 'Покупка' : r.side === '2' ? 'Продажа' : r.side}</td>
+          <td>{r.ticker ?? '—'}{r.board && <small>{r.board}</small>}</td>{kind === 'trades' ?
+            <><td>{amount(r.quantity)}</td><td>{amount(r.price, r.price_currency)}</td><td>{amount(r.volume, r.settlement_currency)}</td>
+              <td>{amount(r.accrued, r.settlement_currency)}</td></> :
+            <><td>{operationAmount(r)}</td><td>{statusLabel(r.status)}</td></>}</tr>)}</tbody></table></div>}
+      <div className="panel-heading"><button disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - 25))}>Назад</button>
+        <span className="muted">{history?.count ?? '—'} записей</span>
+        <button disabled={!history || offset + 25 >= history.count} onClick={() => setOffset(n => n + 25)}>Далее</button></div>
+
+          </section>
+        </>}
+        {page === 'forecast' && <Forecast key={account ?? ''} sync={syncKey} investor={data.fee_profile?.plan === 'investor'}
+          request={request} now={now} failed={failed}/>}
+        <div hidden={page !== 'ideas'}>
+          <div className="overview">
+            <section className="panel">
+              <h2>Бюджет покупки</h2>
+              <div className="metrics"><div>Свободно<b>{money(data.free,data.cash_currency)}</b></div>
+                <div>Резерв<b>{advice.reserve != null ? money(advice.reserve) : 'Не задан'}</b></div>
+                <div>Доступно для плана<b>{advice.available != null ? money(advice.available) : 'Нет расчёта'}</b></div></div>
+              <p>{advice.rule ? 'Правило · ' + advice.rule : 'Сохраните правило подбора, затем выберите его в распределении бюджета.'}</p>
+              <button className="soft" onClick={() => setHold(!hold)}>{hold ? 'Вернуться к подбору' : 'Оставить деньги на счёте'}</button>
+              {hold && <p>Предложения скрыты до возврата или перезагрузки. Существующие поручения не меняются.</p>}
+            </section>
+            <Decision advice={advice}/>
+          </div>
+          <div hidden={hold}>
+            <details className="panel block steps"><summary>Подбор и правила <small>Рейтинги, ликвидность и лимиты</small></summary>
+              <BondSelection request={request} onFailure={failed} investor={data.fee_profile?.plan === 'investor'}
+                account={account} revision={syncKey} eligible={eligible}/>
+            </details>
+            <section className="panel block">{panel}</section>
+          </div>
+          <button className="link journal-link" onClick={() => go('settings')}>Журналы, симуляция и ручная проверка <Icon name="next"/></button>
+        </div>
+        <div hidden={page !== 'settings'}>
+          <section className="panel block"><h2>Локальный доступ</h2>
+            <p>{local ? 'Без пароля на этом компьютере' : 'Вход по локальному паролю'}. Подтверждение поручений требует отдельной авторизации.</p>
       <details className="fee-settings">
         <summary>Комиссия за покупку · {data.fee_profile?.plan === 'investor' ? 'БКС «Инвестор», 0%' :
           data.fee_profile ? 'тариф не подтверждён' : 'счёт не проверен'}</summary>
-        <p>Настройка действует только в калькуляторе. Условия обслуживания у брокера не меняются.</p>
+        <p>Настройка действует в расчётах приложения. Условия обслуживания у брокера не меняются.</p>
         {data.fee_profile ? <>
           {data.fee_profile.plan ?
             <p>Подтверждено в приложении {date(data.fee_profile.confirmed_at)}. Если вы сменили тариф в БКС, сбросьте настройку.</p> :
@@ -189,47 +299,25 @@ function PortfolioPanel({ onHide }: { onHide: () => void }) {
           </button>
         </> : <p>Дождитесь синхронизации или обновите портфель. Для привязки тарифа нужен один распознанный счёт.</p>}
       </details>
-      <h3>Денежные остатки</h3>
-      <div className="table-scroll"><table><thead><tr><th>Валюта</th><th>Режим</th><th>Остаток</th><th>Заблокировано</th></tr></thead>
-        <tbody>{data.cash.map((r, i) => <tr key={i}><td>{r.currency}</td><td>{r.exchange} / {r.settlement}</td>
-          <td>{amount(r.amount)}</td><td>{amount(r.locked)}</td></tr>)}</tbody></table></div>
-      <h3>Инструменты</h3>
-      {data.positions.length === 0 ?
-        <p>{data.datasets.positions?.result === 'success' ? 'Открытых позиций в инструментах нет.' : 'Нет подтверждённых данных о позициях.'}</p> :
-      <div className="table-scroll"><table><thead><tr><th>Инструмент</th><th>Режим</th><th>Количество</th>
-        <th>Стоимость</th><th>НКД</th><th>Себестоимость за шт.</th><th>Результат без НКД и комиссий</th><th>Доля, %</th></tr></thead>
-        <tbody>{data.positions.map((r, i) => <tr key={i}><td>{r.ticker}<small>{r.name ?? 'Нет в реестре'}</small></td>
-          <td>{r.board} / {r.settlement}</td><td>{amount(r.quantity)}
-            <small>Блокировка на покупку · {amount(r.locked_buy)}</small>
-            <small>Блокировка на продажу · {amount(r.locked_sell)}</small>
-          </td><td>{amount(r.clean_value, r.currency)}
-          <small>{r.quote_time ? date(r.quote_time) : 'Нет времени котировки'}</small>
-          {!r.quote_fresh && <small>Котировка не подтверждена</small>}</td><td>{amount(r.accrued, r.currency)}</td>
-          <td>{amount(r.acquisition_price, r.currency)}
-            {r.cost_source && <small>{r.cost_source === 'fifo' ? 'По сделкам · FIFO' : 'Из отчёта'}</small>}
-          </td><td>{amount(r.profit, r.currency)}</td><td>{amount(r.share)}</td></tr>)}</tbody></table></div>}
-      {data.payments && <PortfolioPayments data={data.payments} />}
+
+          </section>
+          <details className="panel block"><summary>Проверки, ручные поручения и симуляция</summary>
+            {account ? journals : <p>Дождитесь подтверждения счёта.</p>}
+          </details>
+          <details className="panel block"><summary>Виртуальные портфели и сравнение стратегий</summary>
+            {account ? <VirtualPortfolios key={account} request={request} account={account} onFailure={failed}/> : <p>Счёт не подтверждён.</p>}
+          </details>
+          <section className="panel block">
       <h3>Состояние данных</h3>
       {Object.entries(data.datasets).map(([key, v]) => <p className="muted" key={key}>
         {names[key] ?? key} · {statusLabel(v.result)} · {date(v.last_success)} {v.error && `· ${v.error}`}
         {v.coverage_start && ` · Загруженный период ${date(v.coverage_start)} — ${date(v.coverage_end)}`}
       </p>)}
-      <h3>История</h3>
-      <div className="panel-heading"><div><button aria-pressed={kind === 'operations'} onClick={() => { if (kind !== 'operations') { setKind('operations'); setOffset(0); setHistory(null); } }}>Операции</button>{' '}
-        <button aria-pressed={kind === 'trades'} onClick={() => { if (kind !== 'trades') { setKind('trades'); setOffset(0); setHistory(null); } }}>Сделки</button></div>
-        <span className="muted">{kind === 'operations' ? 'Операции' : 'Сделки'}</span></div>
-      <p className="muted">{kind === 'trades' ? 'Каждое исполнение показано отдельно. В БКС несколько сделок могут входить в одну заявку.' :
-        'Суммы в обработке ещё не подтверждены. Остатки поступают из лимитов БКС.'}</p>
-      <div className="table-scroll"><table><thead><tr><th>Дата</th><th>Тип</th><th>Инструмент</th>
-        {kind === 'trades' ? <><th>Количество</th><th>Цена</th><th>Объём с НКД</th><th>В том числе НКД</th></> : <><th>Сумма</th><th>Статус</th></>}</tr></thead>
-        <tbody>{history?.items.map((r, i) => <tr key={i}><td>{date(r.date)}</td><td>{r.kind ? operationNames[r.kind] ?? r.kind : r.side === '1' ? 'Покупка' : r.side === '2' ? 'Продажа' : r.side}</td>
-          <td>{r.ticker ?? '—'}{r.board && <small>{r.board}</small>}</td>{kind === 'trades' ?
-            <><td>{amount(r.quantity)}</td><td>{amount(r.price, r.price_currency)}</td><td>{amount(r.volume, r.settlement_currency)}</td>
-              <td>{amount(r.accrued, r.settlement_currency)}</td></> :
-            <><td>{operationAmount(r)}</td><td>{statusLabel(r.status)}</td></>}</tr>)}</tbody></table></div>
-      <div className="panel-heading"><button disabled={offset === 0} onClick={() => setOffset(n => Math.max(0, n - 25))}>Назад</button>
-        <span className="muted">{history?.count ?? 0} записей</span>
-        <button disabled={!history || offset + 25 >= history.count} onClick={() => setOffset(n => n + 25)}>Далее</button></div>
-    </>}
-  </section>;
+
+          </section>
+          {diagnostics}
+        </div>
+      </>}
+    </ReinvestmentPlan>
+  </div>;
 }
